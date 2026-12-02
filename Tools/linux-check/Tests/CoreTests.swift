@@ -183,6 +183,32 @@ final class TextProcessingTests: XCTestCase {
         XCTAssertEqual(AudioAnalysis.padded([Float](repeating: 0.1, count: 100), trailingSilence: 0.25, minimumDuration: 1.0).count, 16_000)
         XCTAssertEqual(AudioAnalysis.padded([Float](repeating: 0.1, count: 32_000), trailingSilence: 0.25, minimumDuration: 1.0).count, 36_000)
     }
+
+    func testSpeechLevelAndSeconds() {
+        let rate = 16_000
+        func tone(_ seconds: Double, _ amplitude: Float) -> [Float] {
+            (0..<Int(seconds * Double(rate))).map { amplitude * Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) }
+        }
+        let silence = [Float](repeating: 0, count: rate)
+        XCTAssertEqual(AudioAnalysis.speechLevel(silence), AudioAnalysis.silenceThreshold, "silence: the floor")
+        XCTAssertEqual(AudioAnalysis.peakWindowRMS(tone(1, 0.1)), 0.1 / Float(2).squareRoot(), accuracy: 0.002)
+
+        // 2 s of speech (a 220 Hz tone, RMS ~0.07) and 1 s of silence.
+        let recording = tone(2, 0.1) + silence
+        let level = AudioAnalysis.speechLevel(recording)
+        XCTAssertEqual(level, 0.3 * 0.1 / Float(2).squareRoot(), accuracy: 0.002)
+        XCTAssertEqual(AudioAnalysis.speechSeconds(recording, level: level), 2, accuracy: 0.04)
+
+        // A loud click (20 ms) in a second of silence is not speech.
+        var click = silence
+        for index in 8_000..<8_320 { click[index] = 0.5 }
+        XCTAssertLessThan(AudioAnalysis.speechSeconds(click, level: level), 0.1)
+
+        // A steady hum 20 dB under the speech doesn't count; a quiet voice (-40 dBFS) in a quiet recording does.
+        XCTAssertEqual(AudioAnalysis.speechSeconds(tone(2, 0.01), level: level), 0)
+        let quiet = tone(1.5, 0.014) + silence
+        XCTAssertEqual(AudioAnalysis.speechSeconds(quiet, level: AudioAnalysis.speechLevel(quiet)), 1.5, accuracy: 0.04)
+    }
 }
 
 final class CorrectionTests: XCTestCase {

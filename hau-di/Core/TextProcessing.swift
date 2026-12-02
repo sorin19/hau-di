@@ -79,11 +79,11 @@ public enum SmartSpacing {
 
 /// Simple analysis of the audio signal (16 kHz mono).
 public enum AudioAnalysis {
-    /// The highest RMS over 30 ms windows - useful to detect recordings without speech.
-    public static func peakWindowRMS(_ samples: [Float], sampleRate: Int = 16_000) -> Float {
+    /// The RMS of each 30 ms window, in order.
+    public static func windowRMS(_ samples: [Float], sampleRate: Int = 16_000) -> [Float] {
         let window = max(1, sampleRate * 30 / 1000)
-        guard !samples.isEmpty else { return 0 }
-        var peak: Float = 0
+        var levels: [Float] = []
+        levels.reserveCapacity(samples.count / window + 1)
         var index = 0
         while index < samples.count {
             let end = min(index + window, samples.count)
@@ -94,11 +94,15 @@ public enum AudioAnalysis {
                 sum += s * s
                 i += 1
             }
-            let rms = (sum / Float(end - index)).squareRoot()
-            if rms > peak { peak = rms }
+            levels.append((sum / Float(end - index)).squareRoot())
             index = end
         }
-        return peak
+        return levels
+    }
+
+    /// The highest RMS over 30 ms windows - useful to detect recordings without speech.
+    public static func peakWindowRMS(_ samples: [Float], sampleRate: Int = 16_000) -> Float {
+        windowRMS(samples, sampleRate: sampleRate).max() ?? 0
     }
 
     /// Default threshold ~ -46 dBFS: below it, we assume nothing was said.
@@ -106,6 +110,23 @@ public enum AudioAnalysis {
 
     public static func containsSpeech(_ samples: [Float], threshold: Float = silenceThreshold) -> Bool {
         peakWindowRMS(samples) >= threshold
+    }
+
+    /// The level from which a 30 ms window of a recording counts as speech: 30% of what the loudest tenth of its
+    /// windows reach (as for the pauses in AudioSplitter), never below silenceThreshold. Relative, so that a quiet
+    /// voice still counts and a steady background noise doesn't.
+    public static func speechLevel(_ samples: [Float], sampleRate: Int = 16_000) -> Float {
+        let levels = windowRMS(samples, sampleRate: sampleRate).sorted()
+        guard !levels.isEmpty else { return silenceThreshold }
+        return max(silenceThreshold, 0.3 * levels[levels.count * 9 / 10])
+    }
+
+    /// How many seconds of the samples reach the given level, in 30 ms windows. A click or a breath lasts a few
+    /// windows; a second of speech is a few words.
+    public static func speechSeconds(_ samples: [Float], level: Float, sampleRate: Int = 16_000) -> Double {
+        let window = max(1, sampleRate * 30 / 1000)
+        let loud = windowRMS(samples, sampleRate: sampleRate).filter { $0 >= level }.count
+        return Double(loud * window) / Double(sampleRate)
     }
 
     /// Appends silence at the end (helps the last word get decoded correctly).

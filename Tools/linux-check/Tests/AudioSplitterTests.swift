@@ -33,12 +33,30 @@ final class AudioSplitterTests: XCTestCase {
         }
     }
 
+    private func assertCutsInPauses(_ pieces: [Range<Int>], _ pauses: [(at: Double, length: Double)], _ context: String = "",
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        for cut in pieces.dropLast().map(\.upperBound) {
+            let at = seconds(cut)
+            XCTAssertTrue(pauses.contains { at > $0.at && at < $0.at + $0.length },
+                          "\(context)cut at \(at) s is not in a pause", file: file, line: line)
+        }
+    }
+
     func testTokenBudgetAndPieceLength() {
         XCTAssertEqual(AudioSplitter.textTokens(promptTokens: 0), 219)
         XCTAssertEqual(AudioSplitter.textTokens(promptTokens: 111), 107, "a full dictionary leaves 107 tokens for the text")
         XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 107), 107.0 / 6, accuracy: 0.001)
         XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 219), 28, "never longer than one window")
         XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 20), 10)
+    }
+
+    func testPieceCountLeavesRoomForEachCut() {
+        let longest = Int(17.8 * Double(rate)), room = 3 * rate
+        XCTAssertEqual(AudioSplitter.pieceCount(samples: 17 * rate, longest: longest, room: room), 1)
+        XCTAssertEqual(AudioSplitter.pieceCount(samples: 30 * rate, longest: longest, room: room), 2, "5.6 s of room")
+        XCTAssertEqual(AudioSplitter.pieceCount(samples: 35 * rate, longest: longest, room: room), 3, "2 would leave 0.6 s")
+        XCTAssertEqual(AudioSplitter.pieceCount(samples: 137 * rate, longest: longest, room: room), 10,
+                       "9 would leave 2.9 s per cut")
     }
 
     func testShortRecordingStaysWhole() {
@@ -54,10 +72,7 @@ final class AudioSplitterTests: XCTestCase {
         let pieces = AudioSplitter.split(samples, maxSeconds: 17.8)
         assertCoversEverything(pieces, count: samples.count, maxSeconds: 17.8)
         XCTAssertEqual(pieces.count, 3)
-        for cut in pieces.dropLast().map(\.upperBound) {
-            let at = seconds(cut)
-            XCTAssertTrue(pauses.contains { at > $0.at && at < $0.at + $0.length }, "cut at \(at) s is not in a pause")
-        }
+        assertCutsInPauses(pieces, pauses)
     }
 
     func testPrefersTheLongestPause() {
@@ -111,7 +126,32 @@ final class AudioSplitterTests: XCTestCase {
         let samples = speech(seconds: 137, pauses: stride(from: 3.0, to: 137, by: 5.5).map { ($0, 0.25) })
         let pieces = AudioSplitter.split(samples, maxSeconds: 17.8)
         assertCoversEverything(pieces, count: samples.count, maxSeconds: 17.8)
-        XCTAssertEqual(pieces.count, 8, "ceil(137 / 17.8)")
+        // The fewest would be 8 (ceil(137 / 17.8)), leaving 5.4 s of room for 7 cuts: up to 2 more pieces, so that
+        // each cut gets its 3 s.
+        XCTAssertTrue((8...10).contains(pieces.count), "\(pieces.count) pieces")
+    }
+
+    func testLeavesRoomForEveryCut() {
+        // 35.4 s in pieces of up to 17.8 s: two pieces would leave the cut 0.2 s (17.6-17.8 s), in the middle of
+        // speech. With three, each cut has room to reach a pause.
+        let pauses: [(at: Double, length: Double)] = [(6, 0.3), (12, 0.3), (20, 0.3), (27, 0.3)]
+        let samples = speech(seconds: 35.4, pauses: pauses)
+        let pieces = AudioSplitter.split(samples, maxSeconds: 17.8)
+        assertCoversEverything(pieces, count: samples.count, maxSeconds: 17.8)
+        XCTAssertEqual(pieces.count, 3)
+        assertCutsInPauses(pieces, pauses)
+    }
+
+    func testEveryCutFindsAPause() {
+        // Fast speech with a short pause every 2.5 s, at every length from 18 to 72 s: no cut lands in speech.
+        let pauses = stride(from: 1.5, to: 72, by: 2.5).map { (at: $0, length: 0.25) }
+        let all = speech(seconds: 72, pauses: pauses)
+        for length in stride(from: 18.0, through: 72.0, by: 0.7) {
+            let samples = Array(all.prefix(Int(length * Double(rate))))
+            let pieces = AudioSplitter.split(samples, maxSeconds: 17.8)
+            assertCoversEverything(pieces, count: samples.count, maxSeconds: 17.8)
+            assertCutsInPauses(pieces, pauses, "\(length) s: ")
+        }
     }
 
     func testHalves() {

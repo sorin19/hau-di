@@ -167,7 +167,8 @@ actor WhisperKitEngine: SpeechEngine {
         let budget = AudioSplitter.textTokens(promptTokens: promptTokens?.count ?? 0)
         let pieces = AudioSplitter.split(audio, maxSeconds: AudioSplitter.maxPieceSeconds(textTokens: budget))
             .map { Array(audio[$0]) }
-        let results = try await decode(pieces, options: options, budget: budget, splitsLeft: 2, pipe: pipe)
+        let results = try await decode(pieces, options: options, budget: budget, splitsLeft: 2,
+                                       speechLevel: AudioAnalysis.speechLevel(audio), pipe: pipe)
         let text = results.map(\.text).joined(separator: " ")
 
         // Each word's probability, from those of its tokens: they come with every transcription, so without
@@ -177,11 +178,12 @@ actor WhisperKitEngine: SpeechEngine {
         return SpeechTranscript(text: text, words: WordConfidence.joined(segments))
     }
 
-    /// Each piece decoded in a window of its own (WhisperKit runs them in parallel), the results in order. A piece
-    /// whose text used up the whole budget was cut off before its end: it is cut in two at its quietest point and
-    /// decoded again (at most splitsLeft times in a row).
+    /// Each piece decoded in a window of its own (WhisperKit runs them in parallel), the results in order.
+    /// - A piece whose text used up the whole budget was cut off before its end: it is cut in two at its longest
+    ///   pause and decoded again (at most splitsLeft times in a row).
+    /// - A piece that came out empty although it holds speech is decoded again (see retryEmpty).
     private func decode(_ pieces: [[Float]], options: DecodingOptions, budget: Int, splitsLeft: Int,
-                        pipe: WhisperKit) async throws -> [TranscriptionResult] {
+                        speechLevel: Float, pipe: WhisperKit) async throws -> [TranscriptionResult] {
         let outcomes = await pipe.transcribeWithResults(audioArrays: pieces, decodeOptions: options)
         guard outcomes.count == pieces.count else {
             // WhisperKit answers a malformed request with a single failure: that error is thrown here.
@@ -196,12 +198,41 @@ actor WhisperKitEngine: SpeechEngine {
                let halves = AudioSplitter.halves(piece) {
                 Log.asr.notice("A piece of \(piece.count / 16_000) s filled its \(budget) tokens; decoding it again in two halves.")
                 results += try await decode(halves.map { Array(piece[$0]) }, options: options, budget: budget,
-                                            splitsLeft: splitsLeft - 1, pipe: pipe)
+                                            splitsLeft: splitsLeft - 1, speechLevel: speechLevel, pipe: pipe)
+            } else if options.firstTokenLogProbThreshold != nil, Self.isEmpty(pieceResults),
+                      AudioAnalysis.speechSeconds(piece, level: speechLevel) >= Self.speechWorthARetry {
+                results += try await retryEmpty(piece, options: options, budget: budget, speechLevel: speechLevel,
+                                                pipe: pipe)
             } else {
                 results += pieceResults
             }
         }
         return results
+    }
+
+    /// Seconds of speech from which an empty piece is decoded again; less is a click, a breath or a cough.
+    private static let speechWorthARetry = 1.0
+
+    /// WhisperKit stops decoding a piece at its first token if that token is unlikely (firstTokenLogProbThreshold,
+    /// -1.5 by default), tries again at higher temperatures, and after the last try keeps the empty text: a
+    /// sentence lost without a sign, e.g. for a piece that starts in the middle of a word. Such a piece is decoded
+    /// again without that check and, if it is still empty, in two halves.
+    private func retryEmpty(_ piece: [Float], options: DecodingOptions, budget: Int, speechLevel: Float,
+                            pipe: WhisperKit) async throws -> [TranscriptionResult] {
+        var relaxed = options
+        relaxed.firstTokenLogProbThreshold = nil
+        Log.asr.notice("A piece of \(piece.count / 16_000) s with speech came out empty; decoding it again without the first-token check.")
+        let again = try await decode([piece], options: relaxed, budget: budget, splitsLeft: 1,
+                                     speechLevel: speechLevel, pipe: pipe)
+        guard Self.isEmpty(again), let halves = AudioSplitter.halves(piece) else { return again }
+        Log.asr.notice("The piece is still empty; decoding it again in two halves.")
+        return try await decode(halves.map { Array(piece[$0]) }, options: relaxed, budget: budget, splitsLeft: 1,
+                                speechLevel: speechLevel, pipe: pipe)
+    }
+
+    /// No text at all in a piece's results.
+    private static func isEmpty(_ results: [TranscriptionResult]) -> Bool {
+        results.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     /// The text tokens of a piece's results (without the special ones: start of transcript, language, end).

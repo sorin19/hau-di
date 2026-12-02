@@ -5,7 +5,8 @@ import Foundation
 /// Whisper (in WhisperKit 1.1) writes the text of each piece of audio into a context of 224 tokens, which also holds
 /// the dictionary prompt. When a piece holds more speech than fits, the text simply stops, mid-sentence, and the rest
 /// of the piece is lost. So pieces are kept short enough for the tokens left after the prompt, and each one ends in
-/// the longest pause available (usually between sentences or phrases), never right at the limit.
+/// the longest pause available (usually between sentences or phrases), never right at the limit. Each cut gets a few
+/// seconds to look for that pause in, even if that takes one more piece.
 ///
 /// Each piece is transcribed on its own: Whisper doesn't see the text of the piece before it (WhisperKit's own
 /// split didn't pass it on either). Cutting in the longest pause keeps sentences whole as often as possible.
@@ -18,6 +19,10 @@ public enum AudioSplitter {
     /// Nor shorter than this, except for a recording that is short as a whole: WhisperKit doesn't decode a piece
     /// shorter than a second at all, and very short pieces tend to produce made-up text.
     public static let shortestPiece = 2.0
+    /// Each cut has at least this much room in which to look for a pause; a phrase rarely runs longer without one.
+    /// With the fewest pieces alone, a recording just under a multiple of the longest piece leaves its cuts almost
+    /// no room: 35 s in pieces of 17.8 s would have to be cut between 17.2 and 17.8 s, often in the middle of a word.
+    public static let minimumRoom = 3.0
     /// Loudness is measured over frames this long...
     static let frameSeconds = 0.03
     /// ...this far apart, which are also the candidate cut points.
@@ -39,13 +44,15 @@ public enum AudioSplitter {
     public static func split(_ samples: [Float], maxSeconds: Double, sampleRate: Int = 16_000) -> [Range<Int>] {
         let shortest = Int(shortestPiece * Double(sampleRate))
         let longest = max(Int(maxSeconds * Double(sampleRate)), 2 * shortest)
+        let room = min(Int(minimumRoom * Double(sampleRate)), longest / 3)
+        var piecesLeft = pieceCount(samples: samples.count, longest: longest, room: room)
         var pieces: [Range<Int>] = []
         var start = 0
         while samples.count - start > longest {
-            // As few pieces as possible: after the cut, the remaining pieces must still be able to hold the rest.
+            // After the cut, the pieces left must still hold the rest and leave each of their own cuts its room.
             // No piece shorter than shortestPiece. Within those bounds, the longest pause.
-            let piecesAfter = (samples.count - start + longest - 1) / longest - 1
-            let lower = max(start + shortest, samples.count - piecesAfter * longest)
+            piecesLeft -= 1
+            let lower = max(start + shortest, samples.count - piecesLeft * longest + (piecesLeft - 1) * room)
             let upper = min(start + longest, samples.count - shortest)
             let cut = cutPoint(in: samples, from: lower, to: upper, sampleRate: sampleRate)
             pieces.append(start..<cut)
@@ -53,6 +60,13 @@ public enum AudioSplitter {
         }
         pieces.append(start..<samples.count)
         return pieces
+    }
+
+    /// As few pieces as possible, as long as each cut keeps its room: n pieces leave n * longest - samples
+    /// samples of room for their n - 1 cuts.
+    static func pieceCount(samples: Int, longest: Int, room: Int) -> Int {
+        guard samples > longest else { return 1 }
+        return (samples - room + longest - room - 1) / (longest - room)
     }
 
     /// The piece cut in two at the longest pause in its middle half; nil if a half would be shorter than shortestPiece.
