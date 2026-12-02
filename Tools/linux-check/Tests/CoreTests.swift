@@ -234,6 +234,27 @@ final class CorrectionTests: XCTestCase {
         XCTAssertFalse(minimal.contains("Voice snippets"))
     }
 
+    func testEmojiCommand() throws {
+        // A dictation command: in the prompt at every level of correction, with or without diacritics.
+        for level in [CorrectionLevel.minimal, .standard, .polished] {
+            for useDiacritics in [true, false] {
+                let prompt = CorrectionPrompt.systemPrompt(config: CorrectionConfig(level: level, useDiacritics: useDiacritics))
+                let commands = try XCTUnwrap(prompt.range(of: "## Dictation commands"))
+                let context = try XCTUnwrap(prompt.range(of: "## Context"))
+                let section = prompt[commands.upperBound..<context.lowerBound]
+                XCTAssertTrue(section.contains("explicitly asks for an emoji"), "\(level), diacritics: \(useDiacritics)")
+                XCTAssertTrue(section.contains("\"emoji cu facepalm\" → \"🤦\""))
+                XCTAssertTrue(section.contains("Never add an emoji the user did not ask for"))
+            }
+        }
+        // The emoji reach the API intact.
+        let (body, _) = ClaudeCorrector.buildRequest(transcript: "salut", context: nil, config: config,
+                                                     options: ClaudeOptions(model: "claude-opus-5-5"), useFastMode: false)
+        let json = try JSONSerialization.jsonObject(with: try AnthropicClient.encode(body)) as? [String: Any]
+        let system = try XCTUnwrap((json?["system"] as? [[String: Any]])?.first?["text"] as? String)
+        XCTAssertTrue(system.contains("→ \"🤦\"") && system.contains("→ \"😭\"") && system.contains("→ \"🤷\""))
+    }
+
     func testDiacriticsSetting() {
         let with = CorrectionPrompt.systemPrompt(config: CorrectionConfig())
         XCTAssertTrue(with.contains("must use correct diacritics"))

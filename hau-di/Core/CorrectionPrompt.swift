@@ -269,6 +269,7 @@ public enum CorrectionPrompt {
     - Spoken punctuation and formatting commands are applied, not written out, when they are clearly used as commands: "virgulă", "punct", "semnul întrebării", "semnul exclamării", "două puncte", "punct și virgulă", "deschide/închide paranteza", "ghilimele", "comma", "period", "question mark", "colon"...
     - "rând nou", "linie nouă", "new line" → line break; "paragraf nou", "new paragraph" → blank line.
     - When the user explicitly dictates a list ("punctul unu… punctul doi…", "first… second…", "lista: …"), format it as a list with one item per line, using "- " bullets or "1." numbering as dictated.
+    - When the user explicitly asks for an emoji by describing it ("emoji", "emoji-ul", "emoticon", "emoticonul", "smiley"), replace that request with the emoji character, at the place where it was said: "emoji cu facepalm" → "🤦", "emoticonul care plânge cu lacrimi" → "😭", "emoji care ridică din umeri, că nu știe" → "🤷". Use the default form (yellow, gender-neutral) unless the user describes another one. Never add an emoji the user did not ask for; if no emoji clearly matches the description, keep the words.
     """
 
     static let contextRules = """
