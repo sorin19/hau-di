@@ -174,6 +174,25 @@ final class TextProcessingTests: XCTestCase {
         XCTAssertEqual(SmartSpacing.adjust("text", precedingText: "("), "text")
         XCTAssertEqual(SmartSpacing.adjust("Apoi", precedingText: "Gata."), " Apoi")
         XCTAssertEqual(SmartSpacing.adjust("rand", precedingText: "linie\n"), "rand")
+        XCTAssertEqual(SmartSpacing.adjust("Mi se pare că-i ok.", precedingText: "culoare. 🖕🏿"), " Mi se pare că-i ok.",
+                       "after an emoji, even one with a skin tone")
+    }
+
+    func testTextBeforeCursorAfterAQuickDictation() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let previous = SmartSpacing.Insertion(text: "Nu știu exact când ajung azi 🤷", at: start.addingTimeInterval(1.5))
+        // This dictation started before the previous one was inserted: its text is added, so the space comes back.
+        let read = SmartSpacing.textBeforeCursor(read: "", readAt: start, previous: previous)
+        XCTAssertEqual(read, "Nu știu exact când ajung azi 🤷")
+        XCTAssertEqual(SmartSpacing.adjust("Iar a picat serverul 🤦", precedingText: read), " Iar a picat serverul 🤦")
+        XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "Salut, ", readAt: start, previous: previous),
+                       "Salut, Nu știu exact când ajung azi 🤷")
+        // Started after it: the field was read with that text in it already.
+        XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "azi 🤷", readAt: start.addingTimeInterval(2), previous: previous),
+                       "azi 🤷")
+        // Nothing inserted before, or a field that couldn't be read: unchanged.
+        XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "abc", readAt: start, previous: nil), "abc")
+        XCTAssertNil(SmartSpacing.textBeforeCursor(read: nil, readAt: start, previous: previous))
     }
 
     func testAudioAnalysis() {

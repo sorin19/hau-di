@@ -277,6 +277,14 @@ struct FocusSnapshot: Sendable {
     /// The window and field where the dictation started: the text goes there, even if the user has moved the focus.
     var window: AXRef?
     var field: AXRef?
+    /// When the capture started: text inserted after this moment is not in textBeforeCursor.
+    var capturedAt = Date()
+
+    /// Whether two dictations went to the same field; never when a field couldn't be identified.
+    func isSameField(as other: FocusSnapshot) -> Bool {
+        guard pid == other.pid, let field, let otherField = other.field else { return false }
+        return CFEqual(field.element, otherField.element)
+    }
 }
 
 enum FocusInspector {

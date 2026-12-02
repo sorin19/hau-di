@@ -66,6 +66,8 @@ final class DictationController: ObservableObject {
     private var contextTask: Task<FocusSnapshot, Never>?
     private var revealTask: Task<Void, Never>?
     private var processingChain: Task<Void, Never>?
+    /// The last dictation inserted and its field: a dictation started before it appeared didn't see it.
+    private var lastInsertion: (insertion: SmartSpacing.Insertion, target: FocusSnapshot)?
 
     init(settings: AppSettings, permissions: PermissionsManager, transcription: TranscriptionService,
          history: HistoryModel, apiKeys: APIKeyStore, models: ModelCatalogStore, budget: BudgetTracker,
@@ -279,6 +281,16 @@ final class DictationController: ObservableObject {
 
     // MARK: - Processing
 
+    /// The field is read when a dictation starts. When the user starts the next one before the previous text appears,
+    /// that read doesn't hold it, so the space between them was missing ("🤷Iar") and Claude didn't see what it
+    /// continues. The jobs run in order: by now the previous one is inserted, and its text is added here.
+    private func withPreviousInsertion(_ snapshot: FocusSnapshot?) -> FocusSnapshot? {
+        guard var snapshot, let last = lastInsertion, last.target.isSameField(as: snapshot) else { return snapshot }
+        snapshot.textBeforeCursor = SmartSpacing.textBeforeCursor(read: snapshot.textBeforeCursor,
+                                                                  readAt: snapshot.capturedAt, previous: last.insertion)
+        return snapshot
+    }
+
     private func process(samples: [Float], context: Task<FocusSnapshot, Never>?, generation: Int, insert: Bool) async {
         guard generation == cancelGeneration else { return }
         let audioDuration = Double(samples.count) / AudioRecorder.sampleRate
@@ -317,7 +329,7 @@ final class DictationController: ObservableObject {
             return
         }
 
-        let snapshot = await context?.value
+        let snapshot = withPreviousInsertion(await context?.value)
 
         // 2. AI correction (Claude): text, dates, intent
         var finalText = cleaned
@@ -408,6 +420,7 @@ final class DictationController: ObservableObject {
             do {
                 try await inserter.insert(finalText, method: settings.insertionMethod,
                                           restoreClipboard: settings.restoreClipboard, target: snapshot)
+                if let snapshot { lastInsertion = (SmartSpacing.Insertion(text: finalText, at: Date()), snapshot) }
             } catch {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()

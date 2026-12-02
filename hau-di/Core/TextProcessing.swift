@@ -75,6 +75,26 @@ public enum SmartSpacing {
         if ",.;:!?…)]}".contains(first) { return text }
         return " " + text
     }
+
+    /// A dictation inserted into a field: its text (with the space added before it, if any) and when.
+    public struct Insertion: Sendable, Equatable {
+        public var text: String
+        public var at: Date
+
+        public init(text: String, at: Date) {
+            self.text = text
+            self.at = at
+        }
+    }
+
+    /// The text before the cursor when a dictation is inserted. It is read from the field when the dictation starts;
+    /// if the previous dictation was inserted into the same field after that (the user started this one before the
+    /// previous text appeared), the read doesn't hold that text yet, so it is added. A field that couldn't be read
+    /// (nil) stays unknown.
+    public static func textBeforeCursor(read: String?, readAt: Date, previous: Insertion?) -> String? {
+        guard let read, let previous, previous.at > readAt else { return read }
+        return read + previous.text
+    }
 }
 
 /// Simple analysis of the audio signal (16 kHz mono).
