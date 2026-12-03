@@ -56,17 +56,17 @@ final class WordConfidenceTests: XCTestCase {
 
     func testMarkedTextGroupsUnsureWordsAndKeepsPunctuationOutside() {
         let words = [word(" Am", 0.98), word(" facut", 0.95), word(" diploi", 0.31), word(" pe", 0.97),
-                     word(" hashtag", 0.22), word(" accesul.", 0.18), word(" Trimit", 0.9), word(" la", 0.99),
-                     word(" Audi,", 0.41), word(" gata.", 0.9)]
+                     word(" doc", 0.22), word(" cher.", 0.18), word(" Trimit", 0.9), word(" la", 0.99),
+                     word(" Ana,", 0.41), word(" gata.", 0.9)]
         XCTAssertEqual(WordConfidence.marked(words),
-                       "Am facut ⟦diploi⟧ pe ⟦hashtag accesul⟧. Trimit la ⟦Audi⟧, gata.")
+                       "Am facut ⟦diploi⟧ pe ⟦doc cher⟧. Trimit la ⟦Ana⟧, gata.")
         XCTAssertEqual(WordConfidence.unsureCount(words), 4)
-        XCTAssertEqual(WordConfidence.marked(words, threshold: 0.2), "Am facut diploi pe hashtag ⟦accesul⟧. Trimit la Audi, gata.")
+        XCTAssertEqual(WordConfidence.marked(words, threshold: 0.2), "Am facut diploi pe doc ⟦cher⟧. Trimit la Ana, gata.")
     }
 
     func testMarkedTextQuotesAndDotfiles() {
-        XCTAssertEqual(WordConfidence.marked([word(" „Audi”", 0.3)]), "„⟦Audi⟧”")
-        XCTAssertEqual(WordConfidence.marked([word(" am", 0.9), word(" .htaccess", 0.4)]), "am ⟦.htaccess⟧")
+        XCTAssertEqual(WordConfidence.marked([word(" „Ana”", 0.3)]), "„⟦Ana⟧”")
+        XCTAssertEqual(WordConfidence.marked([word(" am", 0.9), word(" .gitignore", 0.4)]), "am ⟦.gitignore⟧")
         XCTAssertEqual(WordConfidence.marked([word(" ...", 0.1), word(" ok", 0.9)]), "... ok")
         XCTAssertEqual(WordConfidence.marked([]), "")
     }
@@ -76,9 +76,9 @@ final class WordConfidenceTests: XCTestCase {
         let on = CorrectionPrompt.systemPrompt(config: CorrectionConfig(marksUncertainWords: true))
         XCTAssertFalse(off.contains("unsure about"))
         XCTAssertTrue(on.contains("## Words the recognizer was unsure about"))
-        XCTAssertTrue(on.contains("la ⟦Audi⟧"))
+        XCTAssertTrue(on.contains("am deschis ⟦git hab⟧"))
         XCTAssertTrue(on.hasSuffix(off.components(separatedBy: "\n\n").last!), "the output section stays last")
-        XCTAssertEqual(WordConfidence.stripMarkers("am ⟦trimis⟧ la ⟦Audi⟧."), "am trimis la Audi.")
+        XCTAssertEqual(WordConfidence.stripMarkers("am ⟦trimis⟧ la ⟦Ana⟧."), "am trimis la Ana.")
     }
 
     func testSummaryForCSV() {

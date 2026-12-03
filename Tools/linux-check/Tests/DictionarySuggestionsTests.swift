@@ -15,66 +15,67 @@ final class DictionarySuggestionsTests: XCTestCase {
 
     func testClaudeCorrectionBecomesSuggestion() {
         let list = DictionarySuggestions.compute(from: [
-            entry("am trimis la clod textul", "Am trimis la Claude textul."),
-            entry("corectarea prin Cloud a mers", "Corectarea prin Claude a mers."),
+            entry("am urcat pe versel site-ul", "Am urcat pe Vercel site-ul."),
+            entry("contul de Versăl e gata", "Contul de Vercel e gata."),
         ])
-        XCTAssertEqual(list.map(\.term), ["Claude"])
+        XCTAssertEqual(list.map(\.term), ["Vercel"])
         XCTAssertEqual(list[0].count, 2)
-        XCTAssertEqual(Set(list[0].heard.map(\.text)), ["clod", "Cloud"])
+        XCTAssertEqual(Set(list[0].heard.map(\.text)), ["versel", "Versăl"])
         XCTAssertNil(list[0].averageProbability)
     }
 
     func testRomanianSuffixIsStripped() {
-        XCTAssertEqual(terms([entry("jussonul e gata", "JSON-ul e gata.")]), ["JSON"])
+        XCTAssertEqual(terms([entry("iamelul e gata", "YAML-ul e gata.")]), ["YAML"])
         // Same letters, only capitals and the hyphen differ: Claude fixes that anyway, there is nothing to learn.
-        XCTAssertEqual(terms([entry("jsonul e gata", "JSON-ul e gata.")]), [])
-        XCTAssertEqual(terms([entry("cu bordă-ul ăla", "cu border-ul ăla")]), ["border"])
+        XCTAssertEqual(terms([entry("yamlul e gata", "YAML-ul e gata.")]), [])
+        XCTAssertEqual(terms([entry("cu tochen-ul ăla", "cu token-ul ăla")]), ["token"])
         XCTAssertEqual(DictionarySuggestions.baseTerm("commit-urile").term, "commit")
         XCTAssertEqual(DictionarySuggestions.baseTerm("hau-di").term, "hau-di")
     }
 
     func testGrammarFixesAreNotSuggested() {
-        XCTAssertEqual(terms([entry("știu că eu ținem aici să facem așa", "Știu că eu ți-am zis să faci așa.")]), [])
-        XCTAssertEqual(terms([entry("in diccionar am pus", "În Dicționar am pus")]), [])
+        XCTAssertEqual(terms([entry("cred că noi ținem minte să mergem așa", "Cred că noi ți-am spus să mergi așa.")]), [])
+        XCTAssertEqual(terms([entry("la setarii am pus", "La Setări am pus")]), [])
         // Only capitals, diacritics or punctuation differ: nothing to learn.
         XCTAssertEqual(terms([entry("deci github e ok", "Deci GitHub e OK.")]), [])
     }
 
     func testPlainWordsNeedToRepeat() {
-        let once = entry("fac pomptul acum", "Fac promptul acum.")
+        let once = entry("pornesc cerverul acum", "Pornesc serverul acum.")
         XCTAssertEqual(terms([once]), [])
-        XCTAssertEqual(terms([once, entry("si pontul e bun", "Și promptul e bun.")]), ["promptul"])
+        XCTAssertEqual(terms([once, entry("si zerverul e bun", "Și serverul e bun.")]), ["serverul"])
     }
 
     func testMultiWordCorrectionKeepsOnlyTerms() {
-        XCTAssertEqual(terms([entry("e accesibil.htacces si nu", "e accesibil .htaccess și nu")]), [".htaccess"])
-        XCTAssertEqual(Set(terms([entry("modelele HI cu sonet merg", "modelele Haiku, Sonnet merg")])), ["Haiku", "Sonnet"])
-        XCTAssertEqual(terms([entry("de la CIP vine", "de la ce IP vine")]), ["IP"])
+        XCTAssertEqual(terms([entry("am editat.gitignor ieri", "am editat .gitignore ieri")]), [".gitignore"])
+        XCTAssertEqual(Set(terms([entry("bazele post gres cu maisicuel merg", "bazele Postgres, MySQL merg")])),
+                       ["Postgres", "MySQL"])
+        XCTAssertEqual(terms([entry("de la CAPI vine", "de la ce API vine")]), ["API"])
     }
 
     func testSameWordCountPairsWordByWord() {
-        let list = terms([entry("setez KH1, KH-mod-ul pentru tot", "setez chown-ul, chmod-ul pentru tot")])
-        XCTAssertEqual(Set(list), ["chown", "chmod"])
+        let list = terms([entry("rulez cubectl-ul, elm-ul pe server", "rulez kubectl-ul, helm-ul pe server")])
+        XCTAssertEqual(Set(list), ["kubectl", "helm"])
     }
 
     func testIgnoredUncorrectedAndNewestForm() {
         let old = Date(timeIntervalSince1970: 1_794_000_000)
         let new = Date(timeIntervalSince1970: 1_795_000_000)
         let entries = [
-            entry("la audi merge", "la Haudi merge", date: old),
-            entry("la audi merge", "la Haudi merge", date: old),
-            entry("pentru howdy acum", "pentru hau-di acum", date: new),
-            entry("la clod", "la clod", corrected: false),
+            entry("merge uaifai", "merge WiFi", date: old),
+            entry("merge uaifai", "merge WiFi", date: old),
+            entry("merge uai fai", "merge Wi-Fi", date: new),
+            entry("la uaifai", "la uaifai", corrected: false),
         ]
-        XCTAssertEqual(terms(entries), ["hau-di"], "the newest form, not the most frequent one")
-        XCTAssertEqual(terms(entries, ignoring: ["haudi"]), [])
+        XCTAssertEqual(terms(entries), ["Wi-Fi"], "the newest form, not the most frequent one")
+        XCTAssertEqual(terms(entries, ignoring: ["wifi"]), [])
     }
 
     func testAverageProbabilityFromWords() {
         let words = [TranscribedWord(text: " am", probability: 0.98), TranscribedWord(text: " zis", probability: 0.9),
-                     TranscribedWord(text: " Ritmii", probability: 0.61)]
-        let list = DictionarySuggestions.compute(from: [entry("am zis Ritmii", "Am zis README.", words: words)])
-        XCTAssertEqual(list.map(\.term), ["README"])
+                     TranscribedWord(text: " Licăns", probability: 0.61)]
+        let list = DictionarySuggestions.compute(from: [entry("am zis Licăns", "Am zis LICENSE.", words: words)])
+        XCTAssertEqual(list.map(\.term), ["LICENSE"])
         XCTAssertEqual(list[0].averageProbability ?? 0, 0.61, accuracy: 0.0001)
     }
 

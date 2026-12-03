@@ -108,7 +108,7 @@ public enum DictionarySuggestions {
             let heardCount = block.heard.count
             let writtenCount = block.written.count
             guard heardCount <= maxHeardWords, writtenCount <= maxWrittenWords else { continue }
-            // Same number of words: word-by-word pairs ("KH1, KH-mod-ul" -> "chown-ul, chmod-ul").
+            // Same number of words: word-by-word pairs ("cubectl-ul, elm-ul" -> "kubectl-ul, helm-ul").
             let pairs: [(Range<Int>, Range<Int>)] = heardCount == writtenCount && heardCount > 1
                 ? (0..<heardCount).map { offset in
                     (block.heard.lowerBound + offset..<block.heard.lowerBound + offset + 1,
@@ -126,7 +126,7 @@ public enum DictionarySuggestions {
     }
 
     /// The terms in a correction (heard -> written). From a multi-word correction, only the words that look like
-    /// terms are kept ("accesibil .htaccess" -> ".htaccess", "HI cu sonet" -> "Haiku", "Sonnet").
+    /// terms are kept ("editat .gitignore" -> ".gitignore", "post gres cu maisicuel" -> "Postgres", "MySQL").
     static func candidates(heard heardWords: [HeardWord], written: [String], sentenceStart: Bool) -> [Occurrence] {
         let heard = trimEdges(heardWords.map { $0.text }.joined(separator: " "))
         let heardKey = key(heard)
@@ -145,7 +145,7 @@ public enum DictionarySuggestions {
                   !stopwords.contains(termKey), termKey != heardKey, termKey != heardBaseKey,
                   !heardKeys.contains(termKey) else { continue }
             // In a multi-word correction, a word that was heard correctly but glued to another one is left out:
-            // "accesibil.htacces" -> "accesibil .htaccess" suggests only ".htaccess".
+            // "editat.gitignor" -> "editat .gitignore" suggests only ".gitignore".
             if written.count > 1, termKey.count >= 4, heardKeys.contains(where: { $0.hasPrefix(termKey) }) { continue }
             let termLike = base.stripped || isTermLike(term, sentenceStart: startsSentence)
             if !termLike {

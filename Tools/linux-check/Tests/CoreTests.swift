@@ -174,22 +174,22 @@ final class TextProcessingTests: XCTestCase {
         XCTAssertEqual(SmartSpacing.adjust("text", precedingText: "("), "text")
         XCTAssertEqual(SmartSpacing.adjust("Apoi", precedingText: "Gata."), " Apoi")
         XCTAssertEqual(SmartSpacing.adjust("rand", precedingText: "linie\n"), "rand")
-        XCTAssertEqual(SmartSpacing.adjust("Mi se pare că-i ok.", precedingText: "culoare. 🖕🏿"), " Mi se pare că-i ok.",
+        XCTAssertEqual(SmartSpacing.adjust("Merge bine.", precedingText: "Am testat. 👍🏽"), " Merge bine.",
                        "after an emoji, even one with a skin tone")
     }
 
     func testTextBeforeCursorAfterAQuickDictation() {
         let start = Date(timeIntervalSince1970: 1_000)
-        let previous = SmartSpacing.Insertion(text: "Nu știu exact când ajung azi 🤷", at: start.addingTimeInterval(1.5))
+        let previous = SmartSpacing.Insertion(text: "Vin pe la cinci 🤷", at: start.addingTimeInterval(1.5))
         // This dictation started before the previous one was inserted: its text is added, so the space comes back.
         let read = SmartSpacing.textBeforeCursor(read: "", readAt: start, previous: previous)
-        XCTAssertEqual(read, "Nu știu exact când ajung azi 🤷")
-        XCTAssertEqual(SmartSpacing.adjust("Iar a picat serverul 🤦", precedingText: read), " Iar a picat serverul 🤦")
+        XCTAssertEqual(read, "Vin pe la cinci 🤷")
+        XCTAssertEqual(SmartSpacing.adjust("Am uitat cheile 🤦", precedingText: read), " Am uitat cheile 🤦")
         XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "Salut, ", readAt: start, previous: previous),
-                       "Salut, Nu știu exact când ajung azi 🤷")
+                       "Salut, Vin pe la cinci 🤷")
         // Started after it: the field was read with that text in it already.
-        XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "azi 🤷", readAt: start.addingTimeInterval(2), previous: previous),
-                       "azi 🤷")
+        XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "cinci 🤷", readAt: start.addingTimeInterval(2), previous: previous),
+                       "cinci 🤷")
         // Nothing inserted before, or a field that couldn't be read: unchanged.
         XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "abc", readAt: start, previous: nil), "abc")
         XCTAssertNil(SmartSpacing.textBeforeCursor(read: nil, readAt: start, previous: previous))
@@ -543,12 +543,12 @@ final class HistoryTests: XCTestCase {
         let url = directory.appendingPathComponent("history.jsonl")
         let now = Date(timeIntervalSince1970: 1_795_000_000)
         // Until 2026-12-03, the space hau-di inserted before the text was saved with it.
-        HistoryStore(fileURL: url, now: { now }).append(entry(" Iar a picat serverul 🤦", now))
+        HistoryStore(fileURL: url, now: { now }).append(entry(" Am uitat cheile 🤦", now))
         HistoryStore(fileURL: url, now: { now }).append(entry("Nou", now.addingTimeInterval(1)))
-        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["Nou", "Iar a picat serverul 🤦"])
+        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["Nou", "Am uitat cheile 🤦"])
         // The file is rewritten without it, once.
         let saved = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(saved.contains("\"finalText\":\"Iar a picat serverul 🤦\""))
+        XCTAssertTrue(saved.contains("\"finalText\":\"Am uitat cheile 🤦\""))
         XCTAssertEqual(saved.split(separator: "\n").count, 2)
     }
 

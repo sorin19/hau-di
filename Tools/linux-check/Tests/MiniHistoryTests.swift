@@ -8,10 +8,10 @@ final class MiniHistoryTests: XCTestCase {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
 
-    private func entry(_ text: String, minutesAgo: Int = 0, correction: Double? = 3.1) -> HistoryEntry {
+    private func entry(_ text: String, minutesAgo: Int = 0, correction: Double? = 2.6) -> HistoryEntry {
         HistoryEntry(date: date(2026, 12, 3, 14, 32).addingTimeInterval(Double(-minutesAgo * 60)), appName: "Terminal",
-                     rawText: text, finalText: text, engine: "whisper", correctedBy: nil, audioDuration: 26.29,
-                     transcriptionTime: 2.15, correctionTime: correction, note: nil, windowTitle: "zsh — 80×24")
+                     rawText: text, finalText: text, engine: "whisper", correctedBy: nil, audioDuration: 18.44,
+                     transcriptionTime: 1.73, correctionTime: correction, note: nil, windowTitle: "zsh — 80×24")
     }
 
     func testTheNewestFive() {
@@ -39,8 +39,8 @@ final class MiniHistoryTests: XCTestCase {
         var dictation = entry("x")
         XCTAssertEqual(MiniHistory.header(of: dictation, now: now, calendar: calendar), "14:32 · Terminal",
                        "no window title, no cost without Claude")
-        dictation.usage = CorrectionUsage(model: "claude-opus-5-5", inputTokens: 142, outputTokens: 529,
-                                          cacheReadTokens: 2_270, cacheWriteTokens: 0, fastMode: true)
+        dictation.usage = CorrectionUsage(model: "claude-opus-5-5", inputTokens: 120, outputTokens: 400,
+                                          cacheReadTokens: 2_000, cacheWriteTokens: 0, fastMode: true)
         let cost = try? XCTUnwrap(dictation.costUSD)
         XCTAssertEqual(MiniHistory.header(of: dictation, now: now, calendar: calendar),
                        "14:32 · Terminal · " + CostFormat.usd(cost ?? -1))
@@ -52,20 +52,20 @@ final class MiniHistoryTests: XCTestCase {
     func testStepsInOrder() {
         let steps = MiniHistory.steps(of: entry("x"))
         XCTAssertEqual(steps.map(\.step), [.audio, .transcription, .claude], "red, green, orange in the panel")
-        XCTAssertEqual(steps.map(\.duration), ["26.3 s", "2.15 s", "3.1 s"], "the panel shows only these")
-        XCTAssertEqual(steps.map(\.text), ["audio 26.3 s", "transcription 2.15 s", "Claude 3.1 s"])
+        XCTAssertEqual(steps.map(\.duration), ["18.4 s", "1.73 s", "2.6 s"], "the panel shows only these")
+        XCTAssertEqual(steps.map(\.text), ["audio 18.4 s", "transcription 1.73 s", "Claude 2.6 s"])
         XCTAssertEqual(MiniHistory.steps(of: entry("x", correction: nil)).map(\.step), [.audio, .transcription])
     }
 
     func testDurationsWithoutTokens() {
-        XCTAssertEqual(MiniHistory.durations(of: entry("x")), "audio 26.3 s · transcription 2.15 s · Claude 3.1 s")
-        XCTAssertEqual(MiniHistory.durations(of: entry("x", correction: nil)), "audio 26.3 s · transcription 2.15 s")
+        XCTAssertEqual(MiniHistory.durations(of: entry("x")), "audio 18.4 s · transcription 1.73 s · Claude 2.6 s")
+        XCTAssertEqual(MiniHistory.durations(of: entry("x", correction: nil)), "audio 18.4 s · transcription 1.73 s")
     }
 
     func testSavedExplanation() {
         let text = String(repeating: "a", count: 100)
         XCTAssertEqual(TimeSaved.explanation(for: entry(text), charactersPerMinute: 200),
-                       "Typing these 100 characters at 200 per minute: 30.0 s. Dictating them: 31.5 s "
+                       "Typing these 100 characters at 200 per minute: 30.0 s. Dictating them: 22.8 s "
                        + "(speaking, transcription and Claude).")
     }
 }

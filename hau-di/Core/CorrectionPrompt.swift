@@ -150,7 +150,7 @@ public enum CorrectionPrompt {
     /// Words below Whisper's confidence threshold come between ⟦ and ⟧ (see WordConfidence.marked).
     static let uncertainWordsSection = """
     ## Words the recognizer was unsure about
-    In the transcript, words the speech recognizer had low confidence in are wrapped in \(WordConfidence.openMark) and \(WordConfidence.closeMark), for example "am trimis la \(WordConfidence.openMark)Audi\(WordConfidence.closeMark)". They are the most likely misrecognitions: check each one against the rest of the sentence, the context and the user dictionary, and write what the user most plausibly said (often a technical term or an English word that was transcribed by ear). If a marked word already fits, keep it. Unmarked words can be wrong too, just less often. Never output the markers themselves.
+    In the transcript, words the speech recognizer had low confidence in are wrapped in \(WordConfidence.openMark) and \(WordConfidence.closeMark), for example "am deschis \(WordConfidence.openMark)git hab\(WordConfidence.closeMark)". They are the most likely misrecognitions: check each one against the rest of the sentence, the context and the user dictionary, and write what the user most plausibly said (often a technical term or an English word that was transcribed by ear). If a marked word already fits, keep it. Unmarked words can be wrong too, just less often. Never output the markers themselves.
     """
 
     static let baseInstructions = """
