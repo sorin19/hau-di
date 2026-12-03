@@ -42,6 +42,16 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
 
+            // Right under the title: the shortest way from the menu bar icon.
+            HStack {
+                Button("Settings…") { openSettings(.general) }
+                Button("History") { openSettings(.history) }
+                Spacer()
+                Button("Quit") { services.quit() }
+            }
+
+            Divider()
+
             if !permissions.allRequiredGranted || !hotkeyUI.monitorActive {
                 warningBox(
                     text: permissions.allRequiredGranted
@@ -52,15 +62,6 @@ struct MenuBarView: View {
                     openSettings(.welcome)
                 }
             }
-
-            modelStatus
-
-            Text(hintText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
 
             // Toggles (switch style), aligned to the right like "+ English".
             panelSwitch("AI correction with Claude", isOn: $settings.correctionEnabled)
@@ -94,10 +95,6 @@ struct MenuBarView: View {
                 costBox
             }
 
-            if let entry = controller.lastEntry {
-                lastDictation(entry)
-            }
-
             if let error = controller.lastError {
                 Text(error)
                     .font(.caption)
@@ -106,13 +103,11 @@ struct MenuBarView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider()
-
-            HStack {
-                Button("Settings…") { openSettings(.general) }
-                Button("History") { openSettings(.history) }
-                Spacer()
-                Button("Quit") { services.quit() }
+            // Last in the panel: when hovered it grows downward only, so nothing moves from under the cursor.
+            let recent = MiniHistory.entries(history: history.entries, last: controller.lastEntry,
+                                             historyEnabled: settings.historyEnabled)
+            if !recent.isEmpty {
+                RecentDictations(entries: recent, typingSpeed: settings.typingSpeed, now: now)
             }
         }
         .padding(14)
@@ -143,43 +138,58 @@ struct MenuBarView: View {
         services.windows.showSettings(tab: tab)
     }
 
+    /// The clean logo and the title; on the right, the rhombus that says whether you can dictate. The state of a
+    /// dictation in progress is left to the menu bar icon and the pill (hardly anyone dictates with the panel open).
     private var header: some View {
         HStack(spacing: 10) {
-            Image(nsImage: MenuBarIcon.image(for: controller.statusTint))
-                .renderingMode(controller.statusTint.tone == nil ? .template : .original)
+            Image(nsImage: MenuBarIcon.image(for: .idle))
+                .renderingMode(.template)
                 .foregroundStyle(.primary)
                 .frame(width: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("hau-di").font(.headline)
-                Text(controller.statusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text("hau-di").font(.headline)
             Spacer()
+            readinessLight
         }
     }
 
-    private var hintText: String {
-        var text = "Hold \(settings.hotkey.displayString) and speak; release to insert."
-        if settings.handsFreeEnabled { text += " Double-tap = hands-free." }
-        text += " Esc cancels."
-        return text
+    /// Whether you can dictate; the first problem wins: permissions, the key listener, then the model.
+    private enum Readiness {
+        case ready
+        /// The model is downloading, being prepared, or not loaded yet.
+        case preparing
+        /// Something blocks dictation; the Settings tab where it is fixed.
+        case blocked(SettingsTab)
     }
 
-    private var modelStatus: some View {
-        HStack(spacing: 8) {
-            SetupStatusIcon(status: transcription.setupStatus, busy: transcription.isBusy, size: 13)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(transcription.activeTitle.isEmpty ? settings.currentEngineTitle : transcription.activeTitle)
-                    .font(.caption.weight(.medium))
-                Text(transcription.statusText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if case .downloading(let fraction) = transcription.state {
-                    ProgressView(value: fraction).frame(width: 160)
-                }
+    private var readiness: Readiness {
+        if !permissions.allRequiredGranted || !hotkeyUI.monitorActive { return .blocked(.welcome) }
+        switch transcription.state {
+        case .ready: return .ready
+        case .idle, .downloading, .preparing: return .preparing
+        case .failed: return .blocked(.transcription)
+        }
+    }
+
+    /// Green: you can dictate. Gray (pulsing while it works): the model is getting ready; a click shows the progress.
+    /// Red: something blocks dictation; a click opens the place where it is fixed. No text and no hover.
+    @ViewBuilder
+    private var readinessLight: some View {
+        switch readiness {
+        case .ready:
+            SetupStatusIcon(status: .ok, size: 14)
+                .accessibilityLabel("Ready")
+        case .preparing:
+            Button { openSettings(.transcription) } label: {
+                SetupStatusIcon(status: .notSet, busy: transcription.isBusy, size: 14)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(transcription.statusText)
+        case .blocked(let tab):
+            Button { openSettings(tab) } label: {
+                SetupStatusIcon(status: .error, size: 14)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tab == .welcome ? "Missing permissions or key listener" : transcription.statusText)
         }
     }
 
@@ -249,27 +259,6 @@ struct MenuBarView: View {
         case .warning: return .orange
         case .off, .ok: return .primary
         }
-    }
-
-    private func lastDictation(_ entry: HistoryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Last dictation").font(.caption.weight(.semibold))
-                if let usage = entry.usage {
-                    Text("\(ClaudeModels.displayName(for: usage.model)) · \(usage.costUSD.map(CostFormat.usd) ?? "—")")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                CopyIconButton(text: entry.finalText)
-            }
-            Text(entry.finalText)
-                .font(.callout)
-                .lineLimit(4)
-                .textSelection(.enabled)
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
     }
 
     private func warningBox(text: String, action: String, perform: @escaping () -> Void) -> some View {

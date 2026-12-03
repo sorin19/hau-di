@@ -220,6 +220,13 @@ public enum TimeSaved {
         entries.reduce(0) { $0 + seconds(for: $1, charactersPerMinute: charactersPerMinute) }
     }
 
+    /// How the time saved of a dictation is computed, for the hint over its chip.
+    public static func explanation(for entry: HistoryEntry, charactersPerMinute: Int) -> String {
+        String(format: "Typing these %ld characters at %ld per minute: %.1f s. Dictating them: %.1f s "
+               + "(speaking, transcription and Claude).", entry.finalText.count, charactersPerMinute,
+               typingSeconds(entry, charactersPerMinute: charactersPerMinute), dictatingSeconds(entry))
+    }
+
     /// "+7 s", "−5.6 s", "+14 s", "+2 min 5 s", "+1 h 25 min": tenths below 10 s, whole units above.
     public static func format(_ seconds: Double) -> String {
         let sign = seconds < 0 ? "−" : "+"
