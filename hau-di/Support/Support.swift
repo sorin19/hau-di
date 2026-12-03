@@ -52,7 +52,7 @@ enum AppPaths {
         return url
     }
 
-    /// The history (JSON Lines, last 3 months).
+    /// The history (JSON Lines, kept in full).
     static var historyFile: URL {
         applicationSupport.appendingPathComponent("history.jsonl")
     }

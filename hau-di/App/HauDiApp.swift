@@ -99,8 +99,9 @@ final class AppServices {
         settings = AppSettings()
         permissions = PermissionsManager()
         apiKeys = APIKeyStore()
+        // The whole history is kept; older dictations are deleted from History ("Delete older than…").
         history = HistoryModel(store: HistoryStore(fileURL: AppPaths.historyFile,
-                                                   legacyFileURL: AppPaths.legacyHistoryFile, retentionMonths: 3))
+                                                   legacyFileURL: AppPaths.legacyHistoryFile))
         transcription = TranscriptionService()
         overlay = OverlayController()
         hotkeyMonitor = HotkeyMonitor(hotkey: settings.hotkey, handsFreeEnabled: settings.handsFreeEnabled)
@@ -285,6 +286,9 @@ final class SettingsNavigation: ObservableObject {
 /// The settings window, managed from AppKit (more predictable than the Settings scene in a menu bar app).
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
+    private static let contentWidth: CGFloat = 780
+    /// The key under which macOS saves the window's frame (in the app's defaults).
+    private static let frameName = "hau-di Settings"
     private var window: NSWindow?
     private let navigation: SettingsNavigation
     private let makeContent: () -> AnyView
@@ -303,11 +307,15 @@ final class WindowManager: NSObject, NSWindowDelegate {
             let window = NSWindow(contentViewController: hosting)
             window.title = "hau-di"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 780, height: 620))
-            window.minSize = NSSize(width: 700, height: 540)
+            // A fixed width (the tabs are laid out for it); only the height changes, as in System Settings. The
+            // height and the position are remembered between openings and launches.
+            window.setContentSize(NSSize(width: Self.contentWidth, height: 620))
+            window.contentMinSize = NSSize(width: Self.contentWidth, height: 540)
+            window.contentMaxSize = NSSize(width: Self.contentWidth, height: .greatestFiniteMagnitude)
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.center()
+            if !window.setFrameUsingName(Self.frameName) { window.center() }
+            window.setFrameAutosaveName(Self.frameName)
             self.window = window
         }
         // While the window is open, the app appears in the Dock and in ⌘⇥.

@@ -539,17 +539,44 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(lines.count, 3)
     }
 
+    func testOldEntriesLoseTheInsertedSpace() throws {
+        let url = directory.appendingPathComponent("history.jsonl")
+        let now = Date(timeIntervalSince1970: 1_795_000_000)
+        // Until 2026-12-03, the space hau-di inserted before the text was saved with it.
+        HistoryStore(fileURL: url, now: { now }).append(entry(" Iar a picat serverul 🤦", now))
+        HistoryStore(fileURL: url, now: { now }).append(entry("Nou", now.addingTimeInterval(1)))
+        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["Nou", "Iar a picat serverul 🤦"])
+        // The file is rewritten without it, once.
+        let saved = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(saved.contains("\"finalText\":\"Iar a picat serverul 🤦\""))
+        XCTAssertEqual(saved.split(separator: "\n").count, 2)
+    }
+
     func testRetentionThreeMonths() {
         let url = directory.appendingPathComponent("history.jsonl")
         let now = Date(timeIntervalSince1970: 1_795_000_000)
         let day: TimeInterval = 86_400
-        let writer = HistoryStore(fileURL: url, now: { now.addingTimeInterval(-200 * day) })
+        let writer = HistoryStore(fileURL: url, retentionMonths: 3, now: { now.addingTimeInterval(-200 * day) })
         writer.append(entry("vechi", now.addingTimeInterval(-120 * day)))
         writer.append(entry("recent", now.addingTimeInterval(-30 * day)))
-        let store = HistoryStore(fileURL: url, now: { now })
+        let store = HistoryStore(fileURL: url, retentionMonths: 3, now: { now })
         XCTAssertEqual(store.load().map(\.finalText), ["recent"])
         // The file was rewritten without the old entry.
         XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().count, 1)
+    }
+
+    func testKeepsEverythingByDefaultAndDeletesOlderOnRequest() {
+        let url = directory.appendingPathComponent("history.jsonl")
+        let now = Date(timeIntervalSince1970: 1_795_000_000)
+        let day: TimeInterval = 86_400
+        let store = HistoryStore(fileURL: url, now: { now })
+        store.append(entry("de un an", now.addingTimeInterval(-400 * day)))
+        store.append(entry("de patru luni", now.addingTimeInterval(-120 * day)))
+        store.append(entry("recent", now.addingTimeInterval(-10 * day)))
+        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().count, 3, "nothing is deleted on its own")
+        XCTAssertEqual(store.removeOlder(than: now.addingTimeInterval(-90 * day)).map(\.finalText), ["recent"])
+        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["recent"])
+        XCTAssertEqual(store.removeOlder(than: now.addingTimeInterval(-90 * day)).count, 1, "nothing more to delete")
     }
 
     func testLegacyJSONMigration() throws {
@@ -632,7 +659,8 @@ final class HistoryRangeTests: XCTestCase {
         check(.thisMonth, "2026-11-01 00:00:00", "2026-11-21 23:59:59")
         XCTAssertEqual(HistoryRange.all.dates(now: now, calendar: calendar).from, .distantPast)
         XCTAssertEqual(HistoryRange.all.dates(now: now, calendar: calendar).to, .distantFuture)
-        XCTAssertEqual(HistoryRange.allCases.map(\.title), ["Today", "This week", "This month", "All time"])
+        XCTAssertEqual(HistoryRange.allCases.map(\.title),
+                       ["Today", "This week", "This month", "Last month", "Last 3 months", "This year", "All time"])
         // Sunday belongs to the week that started on Monday; Monday is the very start of it.
         let sunday = formatter.date(from: "2026-11-22 10:00:00")!
         XCTAssertEqual(formatter.string(from: HistoryRange.thisWeek.dates(now: sunday, calendar: calendar).from), "2026-11-16 00:00:00")
@@ -693,6 +721,13 @@ final class PricingTests: XCTestCase {
         XCTAssertEqual(CostFormat.usd(0.5), "$0.500")
         XCTAssertEqual(CostFormat.usd(12.5), "$12.50")
         XCTAssertEqual(CostFormat.usd(0), "$0")
+        // The average next to the totals: always four decimals, no zero before the point.
+        XCTAssertEqual(CostFormat.usdAverage(0.0195), "$.0195")
+        XCTAssertEqual(CostFormat.usdAverage(0.019_56), "$.0196")
+        XCTAssertEqual(CostFormat.usdAverage(0.0041), "$.0041")
+        XCTAssertEqual(CostFormat.usdAverage(0.5), "$.5000")
+        XCTAssertEqual(CostFormat.usdAverage(1.25), "$1.2500")
+        XCTAssertEqual(CostFormat.usdAverage(0), "$.0000")
     }
 }
 

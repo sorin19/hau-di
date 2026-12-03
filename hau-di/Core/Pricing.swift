@@ -270,4 +270,10 @@ public enum CostFormat {
         if value < 1 { return String(format: "$%.3f", value) }
         return String(format: "$%.2f", value)
     }
+
+    /// The average cost: always four decimals, without the zero before the point under one dollar ("$.0195").
+    public static func usdAverage(_ value: Double) -> String {
+        let text = String(format: "$%.4f", value)
+        return text.hasPrefix("$0.") ? "$." + text.dropFirst(3) : text
+    }
 }

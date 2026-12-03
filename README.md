@@ -5,7 +5,7 @@ Voice dictation for macOS in the style of Wispr Flow: hold down a key combinatio
 - **100% local transcription with open models**, optimized for Apple Silicon (Neural Engine on M3): **Whisper Large v3 Turbo** via [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) (the default; best accuracy for Romanian, 99 languages), plus its compressed variant and Small.
 - **Correction by Claude** (Anthropic API): text (recognition errors, correct ș/ț diacritics, punctuation), data (amounts, calendar dates, times, phone numbers, emails, URLs) and intent (removes hesitations, applies self-corrections like "at 5, no, at 6", formats dictated lists). A described emoji becomes the emoji itself: "emoji cu facepalm" → 🤦, "emoji care ridică din umeri" → 🤷. Claude adds an emoji only when you say "emoji", "emoticon" or "smiley". If the API does not respond in time, the raw text is inserted.
 - Push-to-talk, **double-tap for hands-free**, **Esc** cancels, floating pill with a waveform, personal dictionary, voice snippets.
-- **History of the last 3 months** with the transcribed text, the final text, the Claude model and **the cost of each correction**; *Today*, *This week* (from Monday), *This month* and *All time* ranges, totals and CSV export.
+- **History** with the transcribed text, the final text, the Claude model, **the cost of each correction** and **the time each dictation saved** compared with typing (200 characters per minute by default, adjustable). Filters by period (presets, or a range picked in a calendar), by app and by text; totals and CSV export for what is shown. Nothing is deleted on its own: *Delete older than…* removes old dictations when you choose.
 - **Dictation language** (*Transcription* or the menu bar menu): Romanian, English, German, French, Spanish, Italian or Hungarian, plus a **+ English** checkbox for people who mix in English terms (Romglish, Hunglish). Whisper always transcribes in the chosen language: it does not guess the language, so it does not translate a sentence with many English words by mistake. With *+ English*, Claude writes the words spoken in English correctly, in English (in Romanian: "diploi" → "deploy", "mitingul" → "meeting-ul"), and the rest stays in the chosen language, without translation. For text entirely in English, choose *English*.
 - **With or without diacritics**, from the menu bar menu: without diacritics, Claude is instructed not to use them, and the final text is cleaned up locally anyway (even when Claude is turned off).
 
@@ -106,7 +106,7 @@ Tools/
   git-clean-team.sh  git filter that keeps the signing Team (DEVELOPMENT_TEAM) out of commits (see .gitattributes)
 ```
 
-The models are saved in `~/Library/Application Support/hau-di/WhisperKit`. The history: `~/Library/Application Support/hau-di/history.jsonl` (one entry per line, the last 3 months). Bundle ID: `ro.cx.app.hau-di`.
+The models are saved in `~/Library/Application Support/hau-di/WhisperKit`. The history: `~/Library/Application Support/hau-di/history.jsonl` (one entry per line, kept in full). Bundle ID: `ro.cx.app.hau-di`.
 
 **The old name.** Until 2026-11-23 the app was called Haudi (`ro.cx.app.haudi`, before that `ro.haudi.app`). On first
 launch, the settings, the API key and the old data folder `~/Library/Application Support/Haudi` (models and history)

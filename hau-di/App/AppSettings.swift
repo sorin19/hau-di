@@ -40,6 +40,7 @@ final class AppSettings: ObservableObject {
         static let ignoredSuggestions = "ignoredDictionarySuggestions"
         static let snippets = "snippets"
         static let historyEnabled = "historyEnabled"
+        static let typingSpeed = "typingSpeedCPM"
         static let onboardingDone = "onboardingDone"
         /// Retired settings: the Parakeet engine (removed) and the single timeout (replaced by short / long).
         static let retired = ["engine", "parakeetModel", "correctionTimeout", "effortResetToLowV1"]
@@ -104,6 +105,8 @@ final class AppSettings: ObservableObject {
 
     // Other
     @Published var historyEnabled: Bool { didSet { defaults.set(historyEnabled, forKey: Key.historyEnabled) } }
+    /// Characters per minute when typing (20–999): the basis of the time saved shown in History.
+    @Published var typingSpeed: Int { didSet { defaults.set(typingSpeed, forKey: Key.typingSpeed) } }
     @Published var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: Key.onboardingDone) } }
 
     init(defaults: UserDefaults = .standard) {
@@ -188,6 +191,8 @@ final class AppSettings: ObservableObject {
         snippets = codable([Snippet].self, Key.snippets) ?? []
 
         historyEnabled = bool(Key.historyEnabled, true)
+        let storedTypingSpeed = defaults.integer(forKey: Key.typingSpeed)
+        typingSpeed = storedTypingSpeed > 0 ? TimeSaved.clampedTypingSpeed(storedTypingSpeed) : TimeSaved.defaultTypingSpeed
         onboardingDone = bool(Key.onboardingDone, false)
     }
 

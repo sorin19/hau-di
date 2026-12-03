@@ -4,15 +4,30 @@ import Combine
 @MainActor
 final class HistoryModel: ObservableObject {
     @Published private(set) var entries: [HistoryEntry]
+    /// What History shows. The period is remembered between launches (UserDefaults); the app and the search only
+    /// while the app runs, so they survive switching tabs or closing the window.
+    @Published var filter: HistoryFilter {
+        didSet {
+            guard filter.period != oldValue.period, let data = try? JSONEncoder().encode(filter.period) else { return }
+            defaults.set(data, forKey: Self.periodKey)
+        }
+    }
     private let store: HistoryStore
+    private let defaults: UserDefaults
+    private static let periodKey = "historyPeriod"
 
-    init(store: HistoryStore) {
+    init(store: HistoryStore, defaults: UserDefaults = .standard) {
         self.store = store
+        self.defaults = defaults
         entries = store.load()
+        // An unreadable saved period (say, from a future version) falls back to the standard one.
+        let saved = defaults.data(forKey: Self.periodKey).flatMap { try? JSONDecoder().decode(HistoryPeriod.self, from: $0) }
+        filter = HistoryFilter(period: saved ?? HistoryFilter.standard.period)
     }
 
     func add(_ entry: HistoryEntry) { entries = store.append(entry) }
     func remove(_ id: UUID) { entries = store.remove(id: id) }
+    func removeOlder(than date: Date) { entries = store.removeOlder(than: date) }
     func clear() {
         store.clear()
         entries = []
@@ -405,10 +420,10 @@ final class DictationController: ObservableObject {
             return
         }
 
-        // 3. Insertion into the active field
-        if settings.smartSpacing {
-            finalText = SmartSpacing.adjust(finalText, precedingText: snapshot?.textBeforeCursor)
-        }
+        // 3. Insertion into the active field. The space before the text belongs to the field, not to the dictation:
+        // the history and the clipboard get the text without it.
+        let inserted = settings.smartSpacing
+            ? SmartSpacing.adjust(finalText, precedingText: snapshot?.textBeforeCursor) : finalText
         processing = .inserting
         var insertionFailed = false
         if !insert {
@@ -418,9 +433,9 @@ final class DictationController: ObservableObject {
             note = [note, Self.interruptedNote].compactMap { $0 }.joined(separator: " ")
         } else {
             do {
-                try await inserter.insert(finalText, method: settings.insertionMethod,
+                try await inserter.insert(inserted, method: settings.insertionMethod,
                                           restoreClipboard: settings.restoreClipboard, target: snapshot)
-                if let snapshot { lastInsertion = (SmartSpacing.Insertion(text: finalText, at: Date()), snapshot) }
+                if let snapshot { lastInsertion = (SmartSpacing.Insertion(text: inserted, at: Date()), snapshot) }
             } catch {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()

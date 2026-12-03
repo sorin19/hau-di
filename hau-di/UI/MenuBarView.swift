@@ -286,8 +286,8 @@ struct MenuBarView: View {
 
 /// The menu bar panel (MenuBarExtra, .window style). SwiftUI has no API to close it from code.
 /// We close it as if by a click on the menu bar icon: that way SwiftUI's internal state stays in sync too,
-/// and the next click on the icon opens it on the first try. If the button is not found (or the panel does not
-/// react), we hide the window directly.
+/// and the next click on the icon opens it on the first try. Then we hide the window at once, without its fade-out
+/// (which also covers a panel that doesn't react to the click).
 @MainActor
 enum MenuBarPanel {
     /// The panel's window, found by MenuBarPanelReader when the panel is shown.
@@ -295,13 +295,10 @@ enum MenuBarPanel {
 
     static func close() {
         guard let panel = window, panel.isVisible else { return }
+        // The click is handled on the spot, so SwiftUI already knows the panel is closed: it can be hidden at once,
+        // without waiting for its fade-out (before, it faded out, with a forced hide only after 300 ms).
         statusBarButton(excluding: panel)?.performClick(nil)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if let panel = MenuBarPanel.window, panel.isVisible {
-                panel.orderOut(nil)
-            }
-        }
+        panel.orderOut(nil)
     }
 
     /// The button of the menu bar icon (the app has a single icon there).

@@ -92,9 +92,13 @@ struct AISettingsView: View {
                 if availableEfforts.isEmpty {
                     LabeledContent("Effort", value: "this model has no effort levels")
                 } else {
-                    Picker("Effort", selection: effortBinding) {
-                        ForEach(availableEfforts) { effort in
-                            Text(effort.title).tag(effort)
+                    // Each model has its own levels (without "Max", the widest): the twin with all of them keeps the
+                    // menu's width when you change the model.
+                    LabeledContent("Effort") {
+                        SteadyWidth(alignment: .trailing) {
+                            effortMenu(availableEfforts, selection: effortBinding)
+                        } twin: {
+                            effortMenu(EffortLevel.allCases, selection: .constant(settings.effort))
                         }
                     }
                 }
@@ -288,6 +292,16 @@ struct AISettingsView: View {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter.string(from: date)
+    }
+
+    private func effortMenu(_ efforts: [EffortLevel], selection: Binding<EffortLevel>) -> some View {
+        Picker("Effort", selection: selection) {
+            ForEach(efforts) { effort in
+                Text(effort.title).tag(effort)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
     }
 
     /// The model's effort levels (from the API); all of them if the list is not loaded yet.
