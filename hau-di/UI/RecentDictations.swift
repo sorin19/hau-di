@@ -11,6 +11,11 @@ struct RecentDictations: View {
     @State private var expanded = false
     @State private var hoverTask: Task<Void, Never>?
 
+    /// The time saved of every dictation shown: the chips take the width of the widest.
+    private var chipTexts: [String] {
+        entries.map { TimeSaved.format(TimeSaved.seconds(for: $0, charactersPerMinute: typingSpeed)) }
+    }
+
     /// The area when it grows: at most this tall, then it scrolls.
     private static let expandedHeight: CGFloat = 300
     private static let hoverDelay: UInt64 = 300_000_000
@@ -66,7 +71,8 @@ struct RecentDictations: View {
     }
 
     /// A dictation: time, app, cost, time saved and copy; then its text. With the details: the whole text (up to ten
-    /// lines), what Whisper heard (no title) and how long each step took.
+    /// lines), what Whisper heard when it differs (no title; "=" after the text when Claude changed nothing) and how
+    /// long each step took.
     private func card(_ entry: HistoryEntry, detailed: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
@@ -76,55 +82,46 @@ struct RecentDictations: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
-                SavedChip(seconds: TimeSaved.seconds(for: entry, charactersPerMinute: typingSpeed))
+                // As wide as the widest of the dictations shown: the chips line up without taking the room of the
+                // line on their left; the width changes only when a new dictation comes in.
+                SavedChip(seconds: TimeSaved.seconds(for: entry, charactersPerMinute: typingSpeed),
+                          widthTemplates: chipTexts)
                     .font(.caption2)
                 CopyIconButton(text: entry.finalText)
             }
-            Text(entry.finalText)
-                .font(.callout)
-                .lineLimit(detailed ? 10 : 3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if detailed {
-                // What Whisper heard, without a title: smaller and gray under the final text, fainter when Claude
-                // changed nothing (as in History).
-                Text(entry.rawText)
-                    .font(.caption)
-                    .foregroundStyle(entry.rawText == entry.finalText ? HierarchicalShapeStyle.tertiary
-                                                                      : HierarchicalShapeStyle.secondary)
-                    .lineLimit(4)
+            // With the details, "=" on the text's last line when Claude gave back exactly the transcript (as in
+            // History).
+            HStack(alignment: .lastTextBaseline, spacing: 4) {
+                Text(entry.finalText)
+                    .lineLimit(detailed ? 10 : 3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if detailed && entry.unchangedByClaude {
+                    UnchangedMark()
+                }
+            }
+            .font(.callout)
+            if detailed {
+                // What Whisper heard, without a title, smaller and gray under the text; only when it differs from it.
+                if entry.textChanged {
+                    Text(entry.rawText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let note = entry.note {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // Only the rhombus in the step's color (as in the menu bar and the pill: red while you speak, green
-                // while Whisper transcribes, orange while Claude corrects) and the duration: no names, to save room.
-                HStack(spacing: 10) {
-                    ForEach(MiniHistory.steps(of: entry), id: \.step) { step in
-                        HStack(spacing: 3) {
-                            StatusDiamond(color: Self.tone(of: step.step).color(onDark: true))
-                                .frame(width: 8, height: 8)
-                            Text(step.duration)
-                        }
-                    }
-                }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(MiniHistory.durations(of: entry))
+                // Only the rhombus in the step's color and the duration: no names, to save room.
+                StepTimes(entry: entry)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private static func tone(of step: MiniHistory.Step) -> BrandTone {
-        switch step {
-        case .audio: return StatusTint.recording.tone ?? .red
-        case .transcription: return StatusTint.transcribing.tone ?? .green
-        case .claude: return StatusTint.correcting.tone ?? .orange
         }
     }
 }

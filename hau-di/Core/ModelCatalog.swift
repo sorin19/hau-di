@@ -33,6 +33,10 @@ public struct ClaudeModelInfo: Codable, Hashable, Identifiable, Sendable {
         self.maxOutputTokens = maxOutputTokens
     }
 
+    /// The name shown in the app: the API's without "Claude " ("Opus 5.5"), since every model here is a Claude.
+    /// Computed, so the list cached on disk shows it that way too.
+    public var shortName: String { ClaudeModels.withoutBrand(displayName) }
+
     /// Deprecated: still works, but has a retirement date.
     public var isDeprecated: Bool { lifecycle == "deprecated" }
 

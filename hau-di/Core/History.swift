@@ -40,6 +40,15 @@ public struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var costUSD: Double? { usage?.costUSD }
+
+    /// The final text differs from what Whisper heard. Only then do History and the menu bar panel show the
+    /// transcript too: otherwise it would repeat the text.
+    public var textChanged: Bool { finalText != rawText }
+
+    /// Claude corrected the dictation and gave back exactly the transcript: History and the panel put "=" after the
+    /// text. Not when Claude was not called (off, no key, budget reached) or failed: it changed nothing because it
+    /// did not run.
+    public var unchangedByClaude: Bool { !textChanged && (correctedBy != nil || correctionTime != nil) }
 }
 
 /// Summary of a history selection (for the date range filters).

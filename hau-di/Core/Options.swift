@@ -191,13 +191,19 @@ public enum ClaudeModels {
         line.isEmpty ? "Other" : line.prefix(1).uppercased() + line.dropFirst()
     }
 
-    /// "claude-opus-4-5-20251101" -> "Claude Opus 4.5"; IDs with any other shape stay as they are.
+    /// "claude-opus-4-5-20251101" -> "Opus 4.5": every model here is a Claude, so the name keeps only the family and
+    /// the version. IDs with any other shape stay as they are.
     public static func displayName(for id: String) -> String {
         let parts = baseID(id).split(separator: "-").map(String.init)
         guard parts.count >= 3, parts[0] == "claude", !parts[1].allSatisfy(\.isNumber) else { return id }
         let numbers = parts.dropFirst(2)
         guard numbers.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return id }
-        return "Claude " + lineTitle(parts[1]) + " " + numbers.joined(separator: ".")
+        return lineTitle(parts[1]) + " " + numbers.joined(separator: ".")
+    }
+
+    /// The name from /v1/models without the brand, like `displayName(for:)`: "Claude Opus 5.5" -> "Opus 5.5".
+    public static func withoutBrand(_ name: String) -> String {
+        name.hasPrefix("Claude ") ? String(name.dropFirst("Claude ".count)) : name
     }
 
     /// The text for a selection in the settings: "latest:opus" -> "Latest Opus".

@@ -59,6 +59,7 @@ final class ModelCatalogTests: XCTestCase {
 
         let opus = try XCTUnwrap(page.models.first { $0.id == "claude-opus-5-5" })
         XCTAssertEqual(opus.displayName, "Claude Opus 5.5")
+        XCTAssertEqual(opus.shortName, "Opus 5.5", "the app shows the name without \"Claude\"")
         XCTAssertEqual(opus.line, "opus")
         XCTAssertEqual(opus.efforts, [.low, .medium, .high, .xhigh, .max])
         XCTAssertEqual(opus.maxOutputTokens, 128_000)
@@ -85,7 +86,7 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(model.efforts, [])
         XCTAssertTrue(model.structuredOutputs)
         XCTAssertEqual(model.line, "opus")
-        XCTAssertEqual(model.displayName, "Claude Opus 6")
+        XCTAssertEqual(model.displayName, "Opus 6", "without display_name: from the ID")
         XCTAssertEqual(model.lifecycle, "active")
     }
 
@@ -161,8 +162,8 @@ final class ModelCatalogTests: XCTestCase {
     }
 
     func testModelNames() {
-        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-4-5-20251101"), "Claude Opus 4.5")
-        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-5"), "Claude Opus 5")
+        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-4-5-20251101"), "Opus 4.5")
+        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-5"), "Opus 5")
         XCTAssertEqual(ClaudeModels.displayName(for: "claude-3-5-sonnet-20241022"), "claude-3-5-sonnet-20241022")
         XCTAssertEqual(ClaudeModels.displayName(for: "gpt-4o"), "gpt-4o")
         XCTAssertEqual(ClaudeModels.baseID("claude-haiku-4-5-20251001"), "claude-haiku-4-5")
@@ -170,7 +171,10 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ClaudeModels.line(of: "claude-sonnet-4-5-20250929"), "sonnet")
         XCTAssertEqual(ClaudeModels.line(of: "claude-3-5-sonnet-20241022"), "")
         XCTAssertEqual(ClaudeModels.selectionTitle("latest:opus"), "Latest Opus")
-        XCTAssertEqual(ClaudeModels.selectionTitle("claude-opus-5-5"), "Claude Opus 5.5")
+        XCTAssertEqual(ClaudeModels.selectionTitle("claude-opus-5-5"), "Opus 5.5")
+        XCTAssertEqual(ClaudeModels.withoutBrand("Claude Sonnet 5.5"), "Sonnet 5.5")
+        XCTAssertEqual(ClaudeModels.withoutBrand("Sonnet 5.5"), "Sonnet 5.5")
+        XCTAssertEqual(ClaudeModels.withoutBrand("Claudette 2"), "Claudette 2", "only the word \"Claude\"")
         XCTAssertEqual(ModelCatalog.displayDate("2026-11-23"), "2026-11-23")
     }
 

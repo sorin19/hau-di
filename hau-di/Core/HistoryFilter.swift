@@ -248,4 +248,8 @@ public enum TimeSaved {
     /// The widest totals the chip makes room for: up to five digits of hours, either sign. In a monospaced font, any
     /// shorter text fits in their width.
     public static let widestTexts = ["+99999 h 59 min", "−99999 h 59 min"]
+
+    /// The widest a single dictation's chip can get: under an hour "+59 min 59 s", and no longer above (a dictation
+    /// that saves hours is not possible). The chips in History's cards all take this width.
+    public static let widestDictationTexts = ["+59 min 59 s", "−59 min 59 s"]
 }

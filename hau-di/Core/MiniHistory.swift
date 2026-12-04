@@ -37,7 +37,8 @@ public enum MiniHistory {
             .joined(separator: " · ")
     }
 
-    /// The steps of a dictation; the panel draws each as the rhombus in its state color and the duration, no name.
+    /// The steps of a dictation; the panel and History draw each as the rhombus in its state color and the duration,
+    /// no name.
     public enum Step: Hashable, Sendable {
         case audio, transcription, claude
 
@@ -52,9 +53,9 @@ public enum MiniHistory {
 
     public struct StepTime: Equatable, Sendable {
         public let step: Step
-        /// "26.3 s": all the panel shows, after the rhombus.
+        /// "26.3 s": all the panel and History show, after the rhombus.
         public let duration: String
-        /// "audio 26.3 s": for VoiceOver and the one-line form.
+        /// "audio 26.3 s": for VoiceOver.
         public var text: String { step.name + " " + duration }
     }
 

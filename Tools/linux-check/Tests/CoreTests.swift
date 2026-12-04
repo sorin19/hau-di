@@ -699,8 +699,8 @@ final class PricingTests: XCTestCase {
         XCTAssertNil(PriceList.bundled.pricing(for: "claude-opus-5-50"))
         XCTAssertNil(PriceList.bundled.pricing(for: "claude-opus-5-6"))
         XCTAssertEqual(PriceList.bundled.pricing(for: "claude-opus-5-20261101")?.input, 5)
-        XCTAssertEqual(ClaudeModels.displayName(for: "claude-haiku-5-5"), "Claude Haiku 5.5")
-        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-4-8"), "Claude Opus 4.8")
+        XCTAssertEqual(ClaudeModels.displayName(for: "claude-haiku-5-5"), "Haiku 5.5")
+        XCTAssertEqual(ClaudeModels.displayName(for: "claude-opus-4-8"), "Opus 4.8")
         // All the models in /v1/models (November 2026) have a price, including those with a date suffix.
         XCTAssertEqual(PriceList.bundled.pricing(for: "claude-opus-4-5-20251101")?.input, 5)
         XCTAssertEqual(PriceList.bundled.pricing(for: "claude-haiku-4-5-20251001")?.output, 5)

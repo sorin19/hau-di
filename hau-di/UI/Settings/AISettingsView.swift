@@ -214,9 +214,9 @@ struct AISettingsView: View {
         }
     }
 
-    /// "Claude Opus 5.5 · $4 / $20", plus the retirement date for deprecated models.
+    /// "Opus 5.5 · $4 / $20", plus the retirement date for deprecated models.
     private func modelTitle(_ model: ClaudeModelInfo) -> String {
-        var title = model.displayName
+        var title = model.shortName
         if let price = models.prices.label(for: model.id) { title += " · " + price }
         if model.isDeprecated { title += " · retiring" + (model.retiresOn.map { " on " + $0 } ?? "") }
         return title

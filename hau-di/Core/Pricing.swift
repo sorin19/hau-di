@@ -234,6 +234,15 @@ public struct CorrectionUsage: Codable, Hashable, Sendable {
 
     public var promptTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }
 
+    /// The tokens sent that were not read from the cache: the new input, and what was written to the cache.
+    public var newInputTokens: Int { inputTokens + cacheWriteTokens }
+
+    /// The hint over the tokens in History, where they have arrows instead of words.
+    public var tokensHelp: String {
+        "Sent to Claude: \(newInputTokens) new tokens and \(cacheReadTokens) from the cache (\(promptTokens) in all). "
+            + "Received: \(outputTokens)."
+    }
+
     public static func cost(model: String, inputTokens: Int, outputTokens: Int, cacheReadTokens: Int,
                             cacheWriteTokens: Int, fastMode: Bool, prices: PriceList = .bundled) -> Double? {
         let prompt = inputTokens + cacheReadTokens + cacheWriteTokens

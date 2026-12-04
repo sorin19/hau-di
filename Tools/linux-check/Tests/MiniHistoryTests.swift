@@ -14,6 +14,32 @@ final class MiniHistoryTests: XCTestCase {
                      transcriptionTime: 1.73, correctionTime: correction, note: nil, windowTitle: "zsh — 80×24")
     }
 
+    func testTheTranscriptOnlyWhenTheTextChanged() {
+        // Claude answered and gave back exactly what Whisper heard: "=" after the text, no transcript under it.
+        let same = entry("Pisica doarme pe pervaz.")
+        XCTAssertFalse(same.textChanged)
+        XCTAssertTrue(same.unchangedByClaude)
+
+        // Claude changed something: the transcript is shown, without the mark.
+        var corrected = same
+        corrected.rawText = "pisica doarme pe per vaz"
+        XCTAssertTrue(corrected.textChanged)
+        XCTAssertFalse(corrected.unchangedByClaude)
+
+        // Claude was not called (off, no key, budget reached) or failed: the same text, but no mark.
+        var notCalled = entry("Pisica doarme pe pervaz.", correction: nil)
+        XCTAssertFalse(notCalled.textChanged)
+        XCTAssertFalse(notCalled.unchangedByClaude)
+        notCalled.usage = CorrectionUsage(model: "claude-haiku-5-5", inputTokens: 120, outputTokens: 0,
+                                          cacheReadTokens: 0, cacheWriteTokens: 0, fastMode: false)
+        XCTAssertFalse(notCalled.unchangedByClaude, "a rejected answer is paid for, but it changed nothing")
+
+        // The model that answered is enough, as is Claude's time.
+        var answered = entry("Pisica doarme pe pervaz.", correction: nil)
+        answered.correctedBy = "claude-haiku-5-5"
+        XCTAssertTrue(answered.unchangedByClaude)
+    }
+
     func testTheNewestFive() {
         let history = (0..<8).map { entry("d\($0)", minutesAgo: $0) }
         XCTAssertEqual(MiniHistory.entries(history: history, last: history[0], historyEnabled: true).map(\.finalText),
@@ -32,6 +58,16 @@ final class MiniHistoryTests: XCTestCase {
         XCTAssertEqual(MiniHistory.time(of: date(2026, 11, 28, 9, 7), now: now, calendar: calendar), "28 Nov 09:07")
         XCTAssertEqual(MiniHistory.time(of: date(2025, 12, 28, 18, 5), now: now, calendar: calendar),
                        "28 Dec 2025 18:05")
+    }
+
+    func testTokensWithoutWords() {
+        // History shows ↑ new, ⟳ from the cache, ↓ received: three counts that don't overlap.
+        let usage = CorrectionUsage(model: "claude-haiku-5-5", inputTokens: 90, outputTokens: 300,
+                                    cacheReadTokens: 1800, cacheWriteTokens: 30, fastMode: false)
+        XCTAssertEqual(usage.newInputTokens, 120, "what was written to the cache was sent new too")
+        XCTAssertEqual(usage.newInputTokens + usage.cacheReadTokens, usage.promptTokens)
+        XCTAssertEqual(usage.tokensHelp,
+                       "Sent to Claude: 120 new tokens and 1800 from the cache (1920 in all). Received: 300.")
     }
 
     func testHeaderWithoutTheWindowTitle() {

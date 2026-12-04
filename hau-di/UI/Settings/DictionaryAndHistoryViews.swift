@@ -538,7 +538,7 @@ struct HistoryView: View {
                     }
                     .help(Self.typingSpeedHelp)
                     SavedChip(seconds: TimeSaved.total(entries, charactersPerMinute: settings.typingSpeed),
-                              steadyWidth: true)
+                              widthTemplates: TimeSaved.widestTexts)
                         .help("The time these dictations saved compared with typing them at \(settings.typingSpeed) characters per minute")
                 }
                 .fixedSize()
@@ -749,31 +749,40 @@ private struct HistoryRow: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(.primary)
                 }
-                SavedChip(seconds: TimeSaved.seconds(for: entry, charactersPerMinute: typingSpeed))
+                // All the cards' chips as wide as the widest a dictation can have: the model and the cost on their
+                // left line up from one card to the next, whatever the CPM.
+                SavedChip(seconds: TimeSaved.seconds(for: entry, charactersPerMinute: typingSpeed),
+                          widthTemplates: TimeSaved.widestDictationTexts)
                     .help(savedHelp)
             }
             .font(.system(.caption, design: .monospaced))
             .foregroundStyle(.secondary)
 
-            Text(entry.finalText)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // The text, and "=" on its last line when Claude gave back exactly the transcript.
+            HStack(alignment: .lastTextBaseline, spacing: 5) {
+                Text(entry.finalText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if entry.unchangedByClaude {
+                    UnchangedMark()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Always there; faded when the final text is the same as Whisper's (nothing was changed).
+            // What Whisper heard, only when it differs from the text: the same text twice would say nothing.
             // Not a DisclosureGroup: on macOS only its arrow responds to clicks, not the title.
-            let unchanged = entry.rawText == entry.finalText
-            VStack(alignment: .leading, spacing: 6) {
-                DisclosureToggle(title: unchanged ? "Raw transcript · same as the final text" : "Raw transcript",
-                                 isExpanded: $showRaw)
-                    .font(.caption)
-                    .opacity(unchanged ? 0.6 : 1)
-                if showRaw {
-                    Text(entry.rawText)
-                        .font(.callout)
-                        .foregroundStyle(unchanged ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, DisclosureToggle.indent)
+            if entry.textChanged {
+                VStack(alignment: .leading, spacing: 6) {
+                    DisclosureToggle(title: "Raw transcript", isExpanded: $showRaw)
+                        .font(.caption)
+                    if showRaw {
+                        Text(entry.rawText)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, DisclosureToggle.indent)
+                    }
                 }
             }
 
@@ -783,11 +792,17 @@ private struct HistoryRow: View {
 
             Divider()
 
+            // The steps as rhombi with their durations (as in the menu bar panel) and the tokens with arrows: no
+            // names, the hints have them. No Whisper model either: it rarely changes and its tab shows it.
             HStack(alignment: .firstTextBaseline) {
-                Text(details)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    StepTimes(entry: entry)
+                    if let usage = entry.usage {
+                        TokenCounts(usage: usage)
+                    }
+                }
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 CopyIconButton(text: entry.finalText)
                 Button(role: .destructive, action: onDelete) {
@@ -806,20 +821,6 @@ private struct HistoryRow: View {
     /// How the time saved is computed, on hover over the chip.
     private var savedHelp: String {
         TimeSaved.explanation(for: entry, charactersPerMinute: typingSpeed)
-    }
-
-    private var details: String {
-        var parts = [String(format: "audio %.1f s", entry.audioDuration),
-                     String(format: "transcription %.2f s", entry.transcriptionTime)]
-        if let correction = entry.correctionTime {
-            parts.append(String(format: "Claude %.1f s", correction))
-        }
-        if let usage = entry.usage {
-            parts.append("\(usage.promptTokens) tokens in (\(usage.cacheReadTokens) from cache) / \(usage.outputTokens) out")
-        }
-        // There are several Whisper variants (Turbo, compressed, Small): the model stays useful for comparisons.
-        parts.append(entry.engine)
-        return parts.joined(separator: " · ")
     }
 }
 

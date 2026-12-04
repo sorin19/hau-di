@@ -221,6 +221,16 @@ final class HistoryFilterTests: XCTestCase {
         XCTAssertEqual(TimeSaved.format(7_200), "+2 h")
     }
 
+    func testWidestDictationCoversEveryDictation() {
+        let widest = TimeSaved.widestDictationTexts.map(\.count).max() ?? 0
+        XCTAssertEqual(TimeSaved.format(3_599), "+59 min 59 s")
+        XCTAssertEqual(TimeSaved.format(-3_599), "−59 min 59 s")
+        // Up to ten hours saved by one dictation (far beyond what is possible), every second.
+        for seconds in stride(from: -3_600.0, through: 36_000, by: 0.7) {
+            XCTAssertLessThanOrEqual(TimeSaved.format(seconds).count, widest, TimeSaved.format(seconds))
+        }
+    }
+
     func testWidestTotalsCoverEveryText() {
         let widest = TimeSaved.widestTexts.map(\.count).max() ?? 0
         XCTAssertEqual(TimeSaved.format(99_999 * 3_600 + 59 * 60), "+99999 h 59 min")

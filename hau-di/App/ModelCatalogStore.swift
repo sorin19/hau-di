@@ -86,7 +86,7 @@ final class ModelCatalogStore: ObservableObject {
     }
 
     func displayName(for id: String) -> String {
-        info(for: id)?.displayName ?? ClaudeModels.displayName(for: id)
+        info(for: id)?.shortName ?? ClaudeModels.displayName(for: id)
     }
 
     func rejectedFeatures(for id: String) -> Set<String> {
