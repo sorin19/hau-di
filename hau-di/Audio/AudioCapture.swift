@@ -121,6 +121,16 @@ final class AudioRecorder: @unchecked Sendable {
         queue.async { _ = self.stopOnQueue() }
     }
 
+    /// The audio recorded so far, from the given sample on (16 kHz mono), without stopping: the pieces of a long
+    /// dictation are transcribed while it is still being recorded (LiveTranscription). Empty when nothing is recording.
+    func recorded(from start: Int) async -> [Float] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[Float], Never>) in
+            queue.async {
+                continuation.resume(returning: self.session?.samples(from: start) ?? [])
+            }
+        }
+    }
+
     private func startOnQueue(deviceUID: String?) throws {
         if engine != nil { return }
 
@@ -232,6 +242,14 @@ private final class CaptureSession: @unchecked Sendable {
         samples = []
         lock.unlock()
         return result
+    }
+
+    /// A copy of the samples from the given one on, while recording goes on.
+    func samples(from start: Int) -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard start >= 0, start < samples.count else { return [] }
+        return Array(samples[start...])
     }
 
     private func publishLevel(_ buffer: AVAudioPCMBuffer) {

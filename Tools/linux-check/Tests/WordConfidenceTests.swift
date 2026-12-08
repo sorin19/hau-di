@@ -54,35 +54,13 @@ final class WordConfidenceTests: XCTestCase {
         XCTAssertEqual(WordConfidence.joined([[word("Unu", 0.9)]]).map(\.text), ["Unu"])
     }
 
-    func testMarkedTextGroupsUnsureWordsAndKeepsPunctuationOutside() {
+    func testUnsureWordsAreCounted() {
         let words = [word(" Am", 0.98), word(" facut", 0.95), word(" diploi", 0.31), word(" pe", 0.97),
                      word(" doc", 0.22), word(" cher.", 0.18), word(" Trimit", 0.9), word(" la", 0.99),
                      word(" Ana,", 0.41), word(" gata.", 0.9)]
-        XCTAssertEqual(WordConfidence.marked(words),
-                       "Am facut ⟦diploi⟧ pe ⟦doc cher⟧. Trimit la ⟦Ana⟧, gata.")
         XCTAssertEqual(WordConfidence.unsureCount(words), 4)
-        XCTAssertEqual(WordConfidence.marked(words, threshold: 0.2), "Am facut diploi pe doc ⟦cher⟧. Trimit la Ana, gata.")
-    }
-
-    func testMarkedTextQuotesAndDotfiles() {
-        XCTAssertEqual(WordConfidence.marked([word(" „Ana”", 0.3)]), "„⟦Ana⟧”")
-        XCTAssertEqual(WordConfidence.marked([word(" am", 0.9), word(" .gitignore", 0.4)]), "am ⟦.gitignore⟧")
-        XCTAssertEqual(WordConfidence.marked([word(" ...", 0.1), word(" ok", 0.9)]), "... ok")
-        XCTAssertEqual(WordConfidence.marked([]), "")
-    }
-
-    func testUncertainWordsPromptSectionOnlyWhenEnabled() {
-        let off = CorrectionPrompt.systemPrompt(config: CorrectionConfig())
-        let on = CorrectionPrompt.systemPrompt(config: CorrectionConfig(marksUncertainWords: true))
-        XCTAssertFalse(off.contains("unsure about"))
-        XCTAssertTrue(on.contains("## Words the recognizer was unsure about"))
-        XCTAssertTrue(on.contains("am deschis ⟦git hab⟧"))
-        XCTAssertTrue(on.hasSuffix(off.components(separatedBy: "\n\n").last!), "the output section stays last")
-        XCTAssertEqual(WordConfidence.stripMarkers("am ⟦trimis⟧ la ⟦Ana⟧."), "am trimis la Ana.")
-    }
-
-    func testSummaryForCSV() {
-        XCTAssertEqual(WordConfidence.summary([word(" Am", 0.981), word(" facut,", 0.304)]), "Am:98 facut,:30")
+        XCTAssertEqual(WordConfidence.unsureCount(words, threshold: 0.2), 1)
+        XCTAssertEqual(WordConfidence.unsureCount([]), 0)
     }
 
     func testHistoryKeepsWordsAndReadsOldEntries() throws {
@@ -104,10 +82,11 @@ final class WordConfidenceTests: XCTestCase {
         XCTAssertFalse(String(decoding: oldJSON, as: UTF8.self).contains("words"))
         XCTAssertNil(try decoder.decode(HistoryEntry.self, from: oldJSON).words)
 
+        // The words stay in the history (Transcription → Last dictation), not in the export.
         let csv = HistoryCSV.make([entry, old])
         let lines = csv.split(separator: "\n")
-        XCTAssertTrue(lines[0].hasSuffix(",note,raw_text_marked,word_probabilities"))
-        XCTAssertTrue(lines[1].hasSuffix(",Am ⟦facut⟧,Am:98 facut:31"), String(lines[1]))
-        XCTAssertTrue(lines[2].hasSuffix(",,"), String(lines[2]))
+        XCTAssertTrue(lines[0].hasSuffix(",raw_text,final_text,note"), String(lines[0]))
+        XCTAssertTrue(lines[1].hasSuffix(",Am facut,Am facut,"), String(lines[1]))
+        XCTAssertEqual(lines[1], lines[2])
     }
 }

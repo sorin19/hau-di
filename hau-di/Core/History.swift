@@ -79,33 +79,17 @@ extension Array where Element == HistoryEntry {
     }
 }
 
-/// Local history, kept in full by default (the user deletes old entries from History). Newest entries first.
+/// Local history, kept in full (the user deletes old entries from History). Newest entries first.
 /// Format: JSON Lines (one entry per line). Appending writes a single line, so it stays fast
-/// even with tens of thousands of entries; the file is rewritten only when old entries are pruned or on deletion.
+/// even with tens of thousands of entries; the file is rewritten only when entries are deleted.
 public final class HistoryStore: @unchecked Sendable {
     public let fileURL: URL
-    /// The old file (a single JSON array); it is migrated to the new format automatically.
-    public let legacyFileURL: URL?
-    /// Entries older than this many months are deleted automatically; nil keeps everything (the default since
-    /// 2026-12-03, before which it was 3 months).
-    public var retentionMonths: Int?
 
-    private let now: () -> Date
     private let lock = NSLock()
     private var cache: [HistoryEntry]?
-    private var lastPrune: Date?
 
-    public init(fileURL: URL, legacyFileURL: URL? = nil, retentionMonths: Int? = nil, now: @escaping () -> Date = Date.init) {
+    public init(fileURL: URL) {
         self.fileURL = fileURL
-        self.legacyFileURL = legacyFileURL
-        self.retentionMonths = retentionMonths
-        self.now = now
-    }
-
-    /// Entries older than this date are deleted automatically; nil when everything is kept.
-    public var cutoffDate: Date? {
-        guard let retentionMonths else { return nil }
-        return Calendar(identifier: .gregorian).date(byAdding: .month, value: -retentionMonths, to: now()) ?? .distantPast
     }
 
     public func load() -> [HistoryEntry] {
@@ -124,9 +108,7 @@ public final class HistoryStore: @unchecked Sendable {
         if let line = encodeLine(entry) {
             appendToFile(line)
         }
-        // Prune at most once a day, so the file is not rewritten on every dictation.
-        if let lastPrune, now().timeIntervalSince(lastPrune) < 24 * 3600 { return entries }
-        return pruneLocked(entries)
+        return entries
     }
 
     @discardableResult
@@ -144,7 +126,6 @@ public final class HistoryStore: @unchecked Sendable {
         defer { lock.unlock() }
         cache = []
         try? FileManager.default.removeItem(at: fileURL)
-        if let legacyFileURL { try? FileManager.default.removeItem(at: legacyFileURL) }
     }
 
     /// Deletes the entries dated before the given moment ("Delete older than…" in History); returns the rest.
@@ -165,34 +146,9 @@ public final class HistoryStore: @unchecked Sendable {
     private func loadLocked() -> [HistoryEntry] {
         if let cache { return cache }
         var entries = readLines()
-        var needsRewrite = false
-        if let legacy = readLegacy() {
-            let known = Set(entries.map(\.id))
-            entries += legacy.filter { !known.contains($0.id) }
-            needsRewrite = true
-        }
-        // Until 2026-12-03 the final text was saved with the space inserted before it (after "Salut", " lume"). That
-        // space belongs to the field, not to the dictation, and made the raw transcript look different.
-        for index in entries.indices where entries[index].finalText.hasPrefix(" ") {
-            entries[index].finalText = String(entries[index].finalText.drop(while: { $0 == " " }))
-            needsRewrite = true
-        }
         entries.sort { $0.date > $1.date }
         cache = entries
-        if needsRewrite {
-            rewriteLocked(entries)
-            if let legacyFileURL { try? FileManager.default.removeItem(at: legacyFileURL) }
-        }
-        return pruneLocked(entries)
-    }
-
-    private func pruneLocked(_ entries: [HistoryEntry]) -> [HistoryEntry] {
-        lastPrune = now()
-        guard let cutoff = cutoffDate, entries.contains(where: { $0.date < cutoff }) else { return entries }
-        let kept = entries.filter { $0.date >= cutoff }
-        cache = kept
-        rewriteLocked(kept)
-        return kept
+        return entries
     }
 
     private func readLines() -> [HistoryEntry] {
@@ -206,11 +162,6 @@ public final class HistoryStore: @unchecked Sendable {
             }
         }
         return result
-    }
-
-    private func readLegacy() -> [HistoryEntry]? {
-        guard let legacyFileURL, let data = try? Data(contentsOf: legacyFileURL) else { return nil }
-        return (try? Self.makeDecoder().decode([HistoryEntry].self, from: data)) ?? []
     }
 
     private func encodeLine(_ entry: HistoryEntry) -> Data? {
@@ -264,12 +215,30 @@ public final class HistoryStore: @unchecked Sendable {
 
 /// CSV export (opens directly in Excel / Numbers).
 public enum HistoryCSV {
+    /// The export's file name: the app (if one is chosen), then the first and the last exported dictation, the last
+    /// one to the second, so an export made after new dictations never takes the name of an earlier one:
+    /// "hau-di-history-Notes-2025-03-02_2025-03-04-18-07-09.csv". Without dictations, the current moment.
+    public static func fileName(dates: [Date], app: String?, now: Date = Date(),
+                                timeZone: TimeZone = .current) -> String {
+        func format(_ pattern: String, _ date: Date) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = pattern
+            return formatter.string(from: date)
+        }
+        let first = dates.min() ?? now
+        let last = dates.max() ?? now
+        let app = app.map { "-" + $0.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-") }
+        return "hau-di-history\(app ?? "")-\(format("yyyy-MM-dd", first))_\(format("yyyy-MM-dd-HH-mm-ss", last)).csv"
+    }
+
     public static func make(_ entries: [HistoryEntry]) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = TimeZone.current
         var rows = ["date,app,window,model,cost_usd,input_tokens,cache_read_tokens,cache_write_tokens,output_tokens,"
-            + "fast_mode,audio_s,transcription_s,correction_s,engine,raw_text,final_text,note,"
-            + "raw_text_marked,word_probabilities"]
+            + "fast_mode,audio_s,transcription_s,correction_s,engine,raw_text,final_text,note"]
         for entry in entries {
             let usage = entry.usage
             let fields: [String] = [
@@ -290,9 +259,6 @@ public enum HistoryCSV {
                 entry.rawText,
                 entry.finalText,
                 entry.note ?? "",
-                // Words under 50% between ⟦ and ⟧, then every word with its percentage ("Am:98 facut:95").
-                entry.words.map { WordConfidence.marked($0) } ?? "",
-                entry.words.map { WordConfidence.summary($0) } ?? "",
             ]
             rows.append(fields.map(escape).joined(separator: ","))
         }
@@ -305,8 +271,6 @@ public enum HistoryCSV {
     }
 }
 
-/// Predefined ranges for the history filter.
-/// The history ranges (no calendar): today, this week, this month, all.
 /// The preset periods: in History's calendar, in the menu bar panel (Today) and for the budget (This month).
 public enum HistoryRange: String, CaseIterable, Identifiable, Codable, Sendable {
     case today, thisWeek, thisMonth, lastMonth, last3Months, thisYear, all

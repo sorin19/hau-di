@@ -52,6 +52,41 @@ final class HotkeyTests: XCTestCase {
         XCTAssertEqual(sm.modifiersChanged([.function], at: 0.2), [.pressBegan])
     }
 
+    func testLockKeyGoesHandsFree() {
+        // Holding the combination, Space: the recording goes on after letting go; the combination again stops it.
+        var sm = HotkeyStateMachine(hotkey: .fn, lockKeyCode: LockKey.space.keyCode)
+        XCTAssertEqual(sm.modifiersChanged([.function], at: 0), [.pressBegan])
+        XCTAssertEqual(sm.keyDown(at: 0.6, keyCode: 49), [.lockedHandsFree], "within the shortcut window too")
+        XCTAssertEqual(sm.state, .handsFreeHeld)
+        XCTAssertEqual(sm.modifiersChanged([], at: 2), [], "letting go doesn't stop it")
+        XCTAssertEqual(sm.state, .handsFree)
+        XCTAssertEqual(sm.keyDown(at: 30, keyCode: 49), [], "while hands-free, Space types as usual")
+        XCTAssertEqual(sm.modifiersChanged([.function], at: 240), [.handsFreeStopRequested])
+        XCTAssertEqual(sm.modifiersChanged([], at: 240.1), [])
+        XCTAssertEqual(sm.state, .idle)
+
+        // Late in a long hold too.
+        XCTAssertEqual(sm.modifiersChanged([.function], at: 300), [.pressBegan])
+        XCTAssertEqual(sm.keyDown(at: 340, keyCode: 49), [.lockedHandsFree])
+    }
+
+    func testOtherKeysStillAbortWithALockKey() {
+        var sm = HotkeyStateMachine(hotkey: .fn, lockKeyCode: LockKey.space.keyCode)
+        _ = sm.modifiersChanged([.function], at: 0)
+        XCTAssertEqual(sm.keyDown(at: 0.2, keyCode: 126), [.pressAborted], "fn + ↑ is still a shortcut")
+
+        // Without a lock key, Space early on is a shortcut, as before.
+        var off = HotkeyStateMachine(hotkey: .fn, lockKeyCode: LockKey.off.keyCode)
+        _ = off.modifiersChanged([.function], at: 0)
+        XCTAssertEqual(off.keyDown(at: 0.2, keyCode: 49), [.pressAborted])
+
+        // The lock key does nothing when nothing is held.
+        var idle = HotkeyStateMachine(hotkey: .fn, lockKeyCode: 49)
+        XCTAssertEqual(idle.keyDown(at: 1, keyCode: 49), [])
+        XCTAssertEqual(idle.state, .idle)
+        XCTAssertEqual(LockKey(rawValue: "tab")?.keyCode, 48)
+    }
+
     func testAbortOnKeyDown() {
         var sm = HotkeyStateMachine(hotkey: .fn)
         _ = sm.modifiersChanged([.function], at: 0)
@@ -201,6 +236,25 @@ final class TextProcessingTests: XCTestCase {
         XCTAssertTrue(AudioAnalysis.containsSpeech(tone))
         XCTAssertEqual(AudioAnalysis.padded([Float](repeating: 0.1, count: 100), trailingSilence: 0.25, minimumDuration: 1.0).count, 16_000)
         XCTAssertEqual(AudioAnalysis.padded([Float](repeating: 0.1, count: 32_000), trailingSilence: 0.25, minimumDuration: 1.0).count, 36_000)
+    }
+
+    func testShortAudioStillReachesWhisper() {
+        // WhisperKit doesn't decode audio of one second or less. A quick "Da" (half a second pressed), padded the way
+        // the engine pads it, must come out longer than that; so must the silence of the warm-ups.
+        let clip = Int(AudioAnalysis.whisperClipSeconds * 16_000)
+        let quick = AudioAnalysis.padded([Float](repeating: 0.1, count: 8_000), trailingSilence: 0.2,
+                                         minimumDuration: AudioAnalysis.shortestForWhisper)
+        XCTAssertGreaterThan(quick.count, clip)
+        XCTAssertGreaterThan(Int(AudioAnalysis.shortestForWhisper * 16_000), clip)
+        // A dictation longer than the minimum only gets its trailing silence.
+        let long = AudioAnalysis.padded([Float](repeating: 0.1, count: 48_000), trailingSilence: 0.2,
+                                        minimumDuration: AudioAnalysis.shortestForWhisper)
+        XCTAssertEqual(long.count, 48_000 + 3_200)
+    }
+
+    func testCompressedModelNote() {
+        // The compressed model's note says what it costs: it changes words.
+        XCTAssertTrue(WhisperModelOption.option(for: "large-v3-v20240930_626MB").note.contains("less accurate"))
     }
 
     func testSpeechLevelAndSeconds() {
@@ -526,12 +580,12 @@ final class HistoryTests: XCTestCase {
     func testAppendReloadNewestFirst() {
         let url = directory.appendingPathComponent("history.jsonl")
         let now = Date(timeIntervalSince1970: 1_795_000_000)
-        let store = HistoryStore(fileURL: url, now: { now })
+        let store = HistoryStore(fileURL: url)
         store.append(entry("a", now.addingTimeInterval(-300)))
         store.append(entry("b", now.addingTimeInterval(-200)))
         store.append(entry("c", now.addingTimeInterval(-100)))
         XCTAssertEqual(store.load().map(\.finalText), ["c", "b", "a"])
-        let reloaded = HistoryStore(fileURL: url, now: { now }).load()
+        let reloaded = HistoryStore(fileURL: url).load()
         XCTAssertEqual(reloaded.map(\.finalText), ["c", "b", "a"])
         XCTAssertEqual(reloaded.first?.usage?.model, "claude-opus-5-5")
         XCTAssertEqual(reloaded.first?.costUSD ?? 0, 0.00624, accuracy: 1e-9)
@@ -539,81 +593,36 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(lines.count, 3)
     }
 
-    func testOldEntriesLoseTheInsertedSpace() throws {
-        let url = directory.appendingPathComponent("history.jsonl")
-        let now = Date(timeIntervalSince1970: 1_795_000_000)
-        // Until 2026-12-03, the space hau-di inserted before the text was saved with it.
-        HistoryStore(fileURL: url, now: { now }).append(entry(" Am uitat cheile 🤦", now))
-        HistoryStore(fileURL: url, now: { now }).append(entry("Nou", now.addingTimeInterval(1)))
-        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["Nou", "Am uitat cheile 🤦"])
-        // The file is rewritten without it, once.
-        let saved = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(saved.contains("\"finalText\":\"Am uitat cheile 🤦\""))
-        XCTAssertEqual(saved.split(separator: "\n").count, 2)
-    }
-
-    func testRetentionThreeMonths() {
-        let url = directory.appendingPathComponent("history.jsonl")
-        let now = Date(timeIntervalSince1970: 1_795_000_000)
-        let day: TimeInterval = 86_400
-        let writer = HistoryStore(fileURL: url, retentionMonths: 3, now: { now.addingTimeInterval(-200 * day) })
-        writer.append(entry("vechi", now.addingTimeInterval(-120 * day)))
-        writer.append(entry("recent", now.addingTimeInterval(-30 * day)))
-        let store = HistoryStore(fileURL: url, retentionMonths: 3, now: { now })
-        XCTAssertEqual(store.load().map(\.finalText), ["recent"])
-        // The file was rewritten without the old entry.
-        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().count, 1)
-    }
-
     func testKeepsEverythingByDefaultAndDeletesOlderOnRequest() {
         let url = directory.appendingPathComponent("history.jsonl")
         let now = Date(timeIntervalSince1970: 1_795_000_000)
         let day: TimeInterval = 86_400
-        let store = HistoryStore(fileURL: url, now: { now })
+        let store = HistoryStore(fileURL: url)
         store.append(entry("de un an", now.addingTimeInterval(-400 * day)))
         store.append(entry("de patru luni", now.addingTimeInterval(-120 * day)))
         store.append(entry("recent", now.addingTimeInterval(-10 * day)))
-        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().count, 3, "nothing is deleted on its own")
+        XCTAssertEqual(HistoryStore(fileURL: url).load().count, 3, "nothing is deleted on its own")
         XCTAssertEqual(store.removeOlder(than: now.addingTimeInterval(-90 * day)).map(\.finalText), ["recent"])
-        XCTAssertEqual(HistoryStore(fileURL: url, now: { now }).load().map(\.finalText), ["recent"])
+        XCTAssertEqual(HistoryStore(fileURL: url).load().map(\.finalText), ["recent"])
         XCTAssertEqual(store.removeOlder(than: now.addingTimeInterval(-90 * day)).count, 1, "nothing more to delete")
-    }
-
-    func testLegacyJSONMigration() throws {
-        let url = directory.appendingPathComponent("history.jsonl")
-        let legacy = directory.appendingPathComponent("history.json")
-        let now = Date(timeIntervalSince1970: 1_795_000_000)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted]
-        // An entry in the old format (without the usage field).
-        let old = HistoryEntry(date: now.addingTimeInterval(-50), appName: "Notes", rawText: "r", finalText: "vechi",
-                               engine: "whisper", correctedBy: nil, audioDuration: 1, transcriptionTime: 0.2,
-                               correctionTime: nil, note: nil)
-        try encoder.encode([old]).write(to: legacy)
-        let store = HistoryStore(fileURL: url, legacyFileURL: legacy, now: { now })
-        store.append(entry("nou", now))
-        XCTAssertEqual(store.load().map(\.finalText), ["nou", "vechi"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
-        XCTAssertEqual(HistoryStore(fileURL: url, legacyFileURL: legacy, now: { now }).load().map(\.finalText), ["nou", "vechi"])
     }
 
     func testCorruptLineIgnoredRemoveAndClear() throws {
         let url = directory.appendingPathComponent("history.jsonl")
         let now = Date(timeIntervalSince1970: 1_795_000_000)
-        let store = HistoryStore(fileURL: url, now: { now })
+        let store = HistoryStore(fileURL: url)
         let keep = entry("pastrat", now)
         store.append(keep)
         let handle = try FileHandle(forWritingTo: url)
         _ = try handle.seekToEnd()
         try handle.write(contentsOf: Data("{rupt\n".utf8))
         try handle.close()
-        let fresh = HistoryStore(fileURL: url, now: { now })
+        let fresh = HistoryStore(fileURL: url)
         XCTAssertEqual(fresh.load().map(\.finalText), ["pastrat"])
         fresh.append(entry("al doilea", now.addingTimeInterval(1)))
         XCTAssertEqual(fresh.remove(id: keep.id).map(\.finalText), ["al doilea"])
         fresh.clear()
-        XCTAssertTrue(HistoryStore(fileURL: url, now: { now }).load().isEmpty)
+        XCTAssertTrue(HistoryStore(fileURL: url).load().isEmpty)
     }
 
     func testSummaryBetweenAndCSV() {
@@ -630,11 +639,27 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(summary.inputTokens, 4400)
         let csv = HistoryCSV.make(entries)
         XCTAssertTrue(csv.hasPrefix("date,app,window,model,cost_usd,input_tokens,cache_read_tokens,cache_write_tokens,"
-            + "output_tokens,fast_mode,audio_s,transcription_s,correction_s,engine,raw_text,final_text,note,"
-            + "raw_text_marked,word_probabilities\n"))
+            + "output_tokens,fast_mode,audio_s,transcription_s,correction_s,engine,raw_text,final_text,note\n"))
         XCTAssertTrue(csv.contains("\"doi, \"\"trei\"\"\""))
         XCTAssertTrue(csv.contains(",claude-opus-5-5,0.006240,1000,1200,0,100,no,"))
         XCTAssertEqual(csv.split(separator: "\n").count, 4)
+    }
+
+    func testExportFileName() {
+        let utc = TimeZone(identifier: "UTC")!
+        let first = Date(timeIntervalSince1970: 1_740_906_900)   // 2025-03-02 09:15:00 UTC
+        let last = Date(timeIntervalSince1970: 1_741_111_629)    // 2025-03-04 18:07:09 UTC
+        // The last dictation to the second: an export after new dictations gets its own name.
+        XCTAssertEqual(HistoryCSV.fileName(dates: [last, first], app: nil, timeZone: utc),
+                       "hau-di-history-2025-03-02_2025-03-04-18-07-09.csv")
+        XCTAssertNotEqual(HistoryCSV.fileName(dates: [first, last.addingTimeInterval(1)], app: nil, timeZone: utc),
+                          HistoryCSV.fileName(dates: [first, last], app: nil, timeZone: utc))
+        // The chosen app, without characters a file name can't hold.
+        XCTAssertEqual(HistoryCSV.fileName(dates: [first], app: "Notes/Work", timeZone: utc),
+                       "hau-di-history-Notes-Work-2025-03-02_2025-03-02-09-15-00.csv")
+        // Nothing to export: the current moment.
+        XCTAssertEqual(HistoryCSV.fileName(dates: [], app: nil, now: last, timeZone: utc),
+                       "hau-di-history-2025-03-04_2025-03-04-18-07-09.csv")
     }
 }
 
@@ -732,17 +757,8 @@ final class PricingTests: XCTestCase {
 }
 
 final class LogoGeometryTests: XCTestCase {
-    func testShapeRegions() {
-        // The middle arms (the X), the walls of the loops, the holes and the outside.
-        XCTAssertTrue(LogoGeometry.contains(x: 1000, y: 1000))
-        XCTAssertTrue(LogoGeometry.contains(x: -1000, y: -1000))
-        XCTAssertTrue(LogoGeometry.contains(x: 4000, y: 0))
-        XCTAssertTrue(LogoGeometry.contains(x: -4000, y: 0))
-        XCTAssertFalse(LogoGeometry.contains(x: 3000, y: 0))   // the right hole
-        XCTAssertFalse(LogoGeometry.contains(x: -3000, y: 0))  // the left hole
-        XCTAssertFalse(LogoGeometry.contains(x: 0, y: 1000))   // above the center
-        XCTAssertFalse(LogoGeometry.contains(x: 4500, y: 0))   // outside
-        // The tips of the arms fall on the ellipses (the parametric angles are consistent).
+    func testArmTipsAreOnTheEllipses() {
+        // The parametric angles of the arm tips are consistent with the ellipses.
         for sector in [LogoGeometry.outer, LogoGeometry.hole] {
             XCTAssertEqual(sector.rx * cos(sector.angle), sector.tipX, accuracy: 1.5)
             XCTAssertEqual(sector.ry * sin(sector.angle), sector.tipY, accuracy: 1.5)
@@ -793,11 +809,11 @@ final class LogoGeometryTests: XCTestCase {
 
 final class BrandToneTests: XCTestCase {
     func testHSLConversion() {
-        // hsl(219, 99%, 53%) = rgb(17, 100, 254), the blue from the logo.
-        let blue = BrandTone.blue.rgb(onDark: true)
-        XCTAssertEqual(blue.r * 255, 17, accuracy: 1)
-        XCTAssertEqual(blue.g * 255, 100, accuracy: 1)
-        XCTAssertEqual(blue.b * 255, 254, accuracy: 1)
+        // hsl(279, 67%, 52%) = rgb(157, 51, 215), the purple from the logo.
+        let purple = BrandTone.purple.rgb(onDark: true)
+        XCTAssertEqual(purple.r * 255, 157, accuracy: 1)
+        XCTAssertEqual(purple.g * 255, 51, accuracy: 1)
+        XCTAssertEqual(purple.b * 255, 215, accuracy: 1)
         // On a light background: +16% lightness (gray stays the same).
         let redLight = BrandTone.red.rgb(onDark: false)
         let redDark = BrandTone.red.rgb(onDark: true)
@@ -822,19 +838,5 @@ final class CorrectionTimeoutTests: XCTestCase {
         let custom = CorrectionTimeouts(longDictationThreshold: 8, short: 3, long: 20)
         XCTAssertEqual(custom.timeout(forAudio: 7.9), 3)
         XCTAssertEqual(custom.timeout(forAudio: 8.5), 20)
-    }
-}
-
-final class RomanianCountTests: XCTestCase {
-    func testPlural() {
-        XCTAssertEqual(RomanianCount.format(0, singular: "dictare", plural: "dictari"), "0 dictari")
-        XCTAssertEqual(RomanianCount.format(1, singular: "dictare", plural: "dictari"), "1 dictare")
-        XCTAssertEqual(RomanianCount.format(7, singular: "dictare", plural: "dictari"), "7 dictari")
-        XCTAssertEqual(RomanianCount.format(19, singular: "dictare", plural: "dictari"), "19 dictari")
-        XCTAssertEqual(RomanianCount.format(20, singular: "dictare", plural: "dictari"), "20 de dictari")
-        XCTAssertEqual(RomanianCount.format(100, singular: "dictare", plural: "dictari"), "100 de dictari")
-        XCTAssertEqual(RomanianCount.format(101, singular: "dictare", plural: "dictari"), "101 dictari")
-        XCTAssertEqual(RomanianCount.format(119, singular: "dictare", plural: "dictari"), "119 dictari")
-        XCTAssertEqual(RomanianCount.format(125, singular: "dictare", plural: "dictari"), "125 de dictari")
     }
 }

@@ -13,7 +13,8 @@ public struct WhisperModelOption: Identifiable, Hashable, Sendable {
         WhisperModelOption(id: "large-v3-v20240930_turbo", title: "Large v3 Turbo", size: "1.6 GB",
                            note: "Recommended on Macs with Apple silicon: highest accuracy, fast."),
         WhisperModelOption(id: "large-v3-v20240930_626MB", title: "Large v3 Turbo (compressed)", size: "630 MB",
-                           note: "Nearly the same accuracy, smaller download."),
+                           note: "Smaller and faster, but less accurate in Romanian: it can change words, "
+                               + "and Claude doesn't always notice."),
         WhisperModelOption(id: "small", title: "Small", size: "490 MB",
                            note: "Faster, but noticeably less accurate in Romanian."),
     ]
@@ -82,29 +83,6 @@ public enum DictationLanguage: String, Codable, CaseIterable, Identifiable, Send
         case .hungarian: return "á é ö ő ü ű"
         }
     }
-
-    /// The English name, for the correction prompt.
-    public var englishName: String {
-        switch self {
-        case .romanian: return "Romanian"
-        case .english: return "English"
-        case .german: return "German"
-        case .french: return "French"
-        case .spanish: return "Spanish"
-        case .italian: return "Italian"
-        case .hungarian: return "Hungarian"
-        }
-    }
-
-    /// The setting saved by old versions -> language + the default value of the "+ English" checkbox.
-    /// "ro+en" (Romanian or English), "auto" and a missing setting become Romanian with English, like the previous
-    /// default; a single language stays as it is, without English.
-    public static func fromStored(_ raw: String?) -> (language: DictationLanguage, mixesEnglish: Bool) {
-        if let language = DictationLanguage(rawValue: raw ?? "") {
-            return (language, false)
-        }
-        return (.romanian, true)
-    }
 }
 
 /// Where the status pill appears: at the bottom (above the Dock) or at the top (below the menu bar).
@@ -133,6 +111,78 @@ public enum InsertionMethod: String, Codable, CaseIterable, Identifiable, Sendab
         case .paste: return "Paste (⌘V via the clipboard) - recommended"
         case .type: return "Type character by character"
         }
+    }
+}
+
+/// What happens when a dictation's text is ready and the user has left the field where it started, and the text
+/// can't be written into that field from outside. Native fields (TextEdit, Notes, Mail) get it right away anyway;
+/// Terminal and most browsers don't let another app write into them.
+public enum AwayInsertion: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Waits until the user is back in that field, then pastes it there: nothing moves on screen.
+    case waitForReturn
+    /// Brings the field's window to the front, pastes, then goes back to where the user was (the only way until
+    /// 2026-12-04).
+    case goBack
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .waitForReturn: return "Wait until I'm back in that field"
+        case .goBack: return "Switch to it, paste, and come back"
+        }
+    }
+
+    /// How long a text waits for the user; after that it stays only in History, so an old text doesn't show up
+    /// unexpectedly when the user comes back much later.
+    public static let maxWait: TimeInterval = 10 * 60
+    public static var maxWaitText: String { "\(Int(maxWait / 60)) minutes" }
+
+    /// Whether the user is back where a waiting text goes:
+    /// - the exact field, when one was captured at the start;
+    /// - if the app no longer has that field (a browser that rebuilt the page, say), the same window title (in a
+    ///   browser, the same tab) with a text field in focus;
+    /// - without a field, the same window; without a window either, the app.
+    /// Never into a password field, unless it is the field itself.
+    public static func isBack(_ focus: ReturnFocus) -> Bool {
+        guard focus.appInFront else { return false }
+        if let inSameField = focus.inSameField {
+            if inSameField { return true }
+            if focus.fieldStillExists { return false }
+            return focus.sameWindowTitle && focus.focusedAcceptsText && !focus.focusedIsSecure
+        }
+        guard !focus.focusedIsSecure else { return false }
+        if let inSameWindow = focus.inSameWindow { return inSameWindow || focus.sameWindowTitle }
+        return true
+    }
+}
+
+/// What the app shows now, compared with where a waiting text goes (read through Accessibility, see
+/// `AwayInsertion.isBack`).
+public struct ReturnFocus: Equatable, Sendable {
+    /// The app where the dictation started is in front.
+    public var appInFront: Bool
+    /// The focus is in the field from the start; nil when no field was captured then.
+    public var inSameField: Bool?
+    /// The app still has the field from the start (it may also have rebuilt it, as browsers do).
+    public var fieldStillExists: Bool
+    /// The focused window is the one from the start; nil when no window was captured then.
+    public var inSameWindow: Bool?
+    /// The focused window has the title it had at the start (in a browser, the tab's title).
+    public var sameWindowTitle: Bool
+    /// The focused element is a text field.
+    public var focusedAcceptsText: Bool
+    public var focusedIsSecure: Bool
+
+    public init(appInFront: Bool, inSameField: Bool? = nil, fieldStillExists: Bool = true, inSameWindow: Bool? = nil,
+                sameWindowTitle: Bool = false, focusedAcceptsText: Bool = false, focusedIsSecure: Bool = false) {
+        self.appInFront = appInFront
+        self.inSameField = inSameField
+        self.fieldStillExists = fieldStillExists
+        self.inSameWindow = inSameWindow
+        self.sameWindowTitle = sameWindowTitle
+        self.focusedAcceptsText = focusedAcceptsText
+        self.focusedIsSecure = focusedIsSecure
     }
 }
 

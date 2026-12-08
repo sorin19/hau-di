@@ -53,9 +53,9 @@ public enum MiniHistory {
 
     public struct StepTime: Equatable, Sendable {
         public let step: Step
-        /// "26.3 s": all the panel and History show, after the rhombus.
+        /// "18.4 s": all the panel and History show, after the rhombus.
         public let duration: String
-        /// "audio 26.3 s": for VoiceOver.
+        /// "audio 18.4 s": for VoiceOver.
         public var text: String { step.name + " " + duration }
     }
 
@@ -69,7 +69,7 @@ public enum MiniHistory {
         return steps
     }
 
-    /// The steps in one line: "audio 26.3 s · transcription 2.15 s · Claude 3.1 s" (read aloud by VoiceOver).
+    /// The steps in one line: "audio 18.4 s · transcription 1.62 s · Claude 2.7 s" (read aloud by VoiceOver).
     public static func durations(of entry: HistoryEntry) -> String {
         steps(of: entry).map(\.text).joined(separator: " · ")
     }

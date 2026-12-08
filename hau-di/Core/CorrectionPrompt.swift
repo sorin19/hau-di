@@ -12,12 +12,10 @@ public struct CorrectionConfig: Sendable, Equatable {
     public var language: DictationLanguage
     /// "+ English": the user mixes in English words (Romglish, Hunglish); Claude spells them correctly, in English.
     public var mixesEnglish: Bool
-    /// The transcript comes with the unsure words marked ⟦...⟧ (WordConfidence). Only in the A/B test for now.
-    public var marksUncertainWords: Bool
 
     public init(level: CorrectionLevel = .standard, dictionary: [String] = [], snippets: [Snippet] = [],
                 customInstructions: String = "", useDiacritics: Bool = true, language: DictationLanguage = .romanian,
-                mixesEnglish: Bool = false, marksUncertainWords: Bool = false) {
+                mixesEnglish: Bool = false) {
         self.level = level
         self.dictionary = dictionary
         self.snippets = snippets
@@ -25,7 +23,6 @@ public struct CorrectionConfig: Sendable, Equatable {
         self.useDiacritics = useDiacritics
         self.language = language
         self.mixesEnglish = mixesEnglish
-        self.marksUncertainWords = marksUncertainWords
     }
 }
 
@@ -68,9 +65,6 @@ public enum CorrectionPrompt {
                                   languageSection(language: config.language, mixesEnglish: config.mixesEnglish,
                                                   useDiacritics: config.useDiacritics),
                                   correctionInstructions, intentSection(for: config.level), dictationCommands, contextRules]
-        if config.marksUncertainWords {
-            sections.append(uncertainWordsSection)
-        }
 
         let terms = config.dictionary
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -147,12 +141,6 @@ public enum CorrectionPrompt {
 
     // MARK: - Sections
 
-    /// Words below Whisper's confidence threshold come between ⟦ and ⟧ (see WordConfidence.marked).
-    static let uncertainWordsSection = """
-    ## Words the recognizer was unsure about
-    In the transcript, words the speech recognizer had low confidence in are wrapped in \(WordConfidence.openMark) and \(WordConfidence.closeMark), for example "am deschis \(WordConfidence.openMark)git hab\(WordConfidence.closeMark)". They are the most likely misrecognitions: check each one against the rest of the sentence, the context and the user dictionary, and write what the user most plausibly said (often a technical term or an English word that was transcribed by ear). If a marked word already fits, keep it. Unmarked words can be wrong too, just less often. Never output the markers themselves.
-    """
-
     static let baseInstructions = """
     You are the post-processing stage of hau-di, a push-to-talk voice dictation app for macOS. The user held a hotkey and spoke; an on-device speech recognition model (Whisper) produced the raw transcript you receive. Your output is inserted verbatim at the user's text cursor, in whatever app they are using.
 
@@ -167,7 +155,7 @@ public enum CorrectionPrompt {
     /// The language of the final text and, with "+ English", the words spoken in English (which Whisper, set to the
     /// chosen language, may spell by ear): Claude spells them correctly, in English, without translating anything.
     static func languageSection(language: DictationLanguage, mixesEnglish: Bool, useDiacritics: Bool) -> String {
-        let name = language.englishName
+        let name = language.title
         var lines = ["- The user dictates in \(name), and the speech recognizer was set to \(name). Write the final text in \(name); never translate it into another language."]
         if language != .english {
             if mixesEnglish {

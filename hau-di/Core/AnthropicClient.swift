@@ -283,6 +283,15 @@ public final class AnthropicClient: @unchecked Sendable {
         return try encoder.encode(request)
     }
 
+    /// Opens the connection (DNS, TLS, HTTP/2) ahead of a request, e.g. while the user is still speaking: a HEAD
+    /// request without the key, whose answer doesn't matter. The request that follows reuses the connection.
+    public func prewarm() async {
+        var request = URLRequest(url: baseURL)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 5
+        _ = try? await session.data(for: request)
+    }
+
     /// POST /v1/messages
     public func createMessage(_ body: MessagesRequest, apiKey: String, betas: [String] = [], timeout: TimeInterval = 30) async throws -> MessagesResponse {
         var request = makeURLRequest(path: "v1/messages", method: "POST", apiKey: apiKey, betas: betas, timeout: timeout)

@@ -3,7 +3,6 @@ import Combine
 
 enum ModelLoadProgress: Sendable {
     case downloading(Double)
-    case compiling(String)
     case loading
 }
 
@@ -23,18 +22,7 @@ enum SpeechEngineError: LocalizedError {
     }
 }
 
-/// A local speech-to-text engine (WhisperKit).
-protocol SpeechEngine: AnyObject, Sendable {
-    /// Downloads (if needed) and loads the model.
-    func prepare(progress: @escaping @Sendable (ModelLoadProgress) -> Void) async throws
-    /// 16 kHz mono Float32 audio -> text, plus its words with the probability of each.
-    func transcribe(_ samples: [Float], language: DictationLanguage, vocabulary: [String]) async throws -> SpeechTranscript
-    /// How many dictionary terms reach the model as a hint; nil if the model isn't loaded.
-    func vocabularyReach(_ vocabulary: [String]) async -> Int?
-    func unload() async
-}
-
-/// Manages the lifecycle of the active transcription engine.
+/// Loads the Whisper model (WhisperKitEngine), reports its state and transcribes with it.
 @MainActor
 final class TranscriptionService: ObservableObject {
     enum State: Equatable {
@@ -47,12 +35,9 @@ final class TranscriptionService: ObservableObject {
 
     struct Configuration: Equatable {
         var whisperModel: String
-        var language: DictationLanguage
 
-        /// The model doesn't depend on the language (given per transcription), so a language change doesn't reload it.
-        var identity: String {
-            "whisper|\(whisperModel)"
-        }
+        /// What a reload depends on: only the model (the language comes with each transcription).
+        var identity: String { whisperModel }
 
         var title: String {
             "Whisper " + WhisperModelOption.option(for: whisperModel).title
@@ -62,7 +47,7 @@ final class TranscriptionService: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var activeTitle: String = ""
 
-    private var engine: SpeechEngine?
+    private var engine: WhisperKitEngine?
     private var configuration: Configuration?
     private var loadedIdentity: String?
     private var loadTask: Task<Void, Never>?
@@ -106,7 +91,7 @@ final class TranscriptionService: ObservableObject {
         activeTitle = configuration.title
         state = .preparing("Preparing the model…")
 
-        let newEngine: SpeechEngine = WhisperKitEngine(variant: configuration.whisperModel)
+        let newEngine = WhisperKitEngine(variant: configuration.whisperModel)
 
         let report: @Sendable (ModelLoadProgress) -> Void = { [weak self] progress in
             Task { @MainActor in self?.apply(progress, generation: generation) }
@@ -142,15 +127,13 @@ final class TranscriptionService: ObservableObject {
         switch progress {
         case .downloading(let fraction):
             state = .downloading(fraction.isFinite ? min(max(fraction, 0), 1) : 0)
-        case .compiling(let name):
-            state = .preparing("Compiling \(name) for the Neural Engine…")
         case .loading:
             state = .preparing("Loading the model (the first time can take a few minutes)…")
         }
     }
 
     /// Waits for the model if it is loading, then transcribes.
-    func transcribe(_ samples: [Float], language: DictationLanguage, vocabulary: [String]) async throws -> SpeechTranscript {
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> SpeechTranscript {
         if engine == nil, let loadTask {
             if case .downloading(let fraction) = state {
                 throw SpeechEngineError.stillDownloading(Int(fraction * 100))
@@ -161,13 +144,14 @@ final class TranscriptionService: ObservableObject {
             if case .failed(let message) = state { throw SpeechEngineError.modelUnavailable(message) }
             throw SpeechEngineError.notLoaded
         }
-        return try await engine.transcribe(samples, language: language, vocabulary: vocabulary)
+        return try await engine.transcribe(samples, language: language)
     }
 
-    /// How many dictionary terms (from the start of the list) reach Whisper; nil while the model isn't loaded.
-    func vocabularyReach(_ vocabulary: [String]) async -> Int? {
-        guard let engine else { return nil }
-        return await engine.vocabularyReach(vocabulary)
+    /// When a dictation starts: wakes the model in the background if it has been idle (after a pause, macOS lets the
+    /// chips go to sleep and the next transcription was slower). Nothing while it loads.
+    func warmUpIfIdle() {
+        guard let engine else { return }
+        Task { await engine.warmUpIfIdle() }
     }
 
     var statusText: String {

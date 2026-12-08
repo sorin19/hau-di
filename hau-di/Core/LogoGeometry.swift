@@ -14,13 +14,6 @@ public enum LogoGeometry {
 
         /// The parametric angle of the arm tip on the ellipse (x = rx·cos t, y = ry·sin t).
         public var angle: Double { atan2(tipY / ry, tipX / rx) }
-
-        func contains(x: Double, y: Double) -> Bool {
-            guard x >= 0 else { return false }
-            let insideArms = abs(y) * tipX <= x * tipY
-            let insideEllipse = (x / rx) * (x / rx) + (y / ry) * (y / ry) <= 1
-            return insideArms && insideEllipse
-        }
     }
 
     public static let outer = Sector(rx: BrandMark.outer.rx, ry: BrandMark.outer.ry,
@@ -32,12 +25,6 @@ public enum LogoGeometry {
     public static let halfHeight = BrandMark.halfHeight
     public static var width: Double { 2 * halfWidth }
     public static var height: Double { 2 * halfHeight }
-
-    /// The point is in the solid shape (the wall), not in the hole and not outside.
-    public static func contains(x: Double, y: Double) -> Bool {
-        let ax = abs(x)
-        return outer.contains(x: ax, y: y) && !hole.contains(x: ax, y: y)
-    }
 
     /// The vertical stripes, from left to right: [x0, x1] intervals in logo units.
     /// `ratio` = the stripe width as a fraction of the pitch (0.3 = 30%).
@@ -90,13 +77,12 @@ public enum LogoGeometry {
     }
 }
 
-/// The colors from cx-ro-logo.svg (HSL). On a light background, the logo uses the same hue with +16% lightness.
+/// The logo palette (HSL). On a light background, the logo uses the same hue with +16% lightness.
 public enum BrandTone: String, CaseIterable, Sendable {
-    case blue, purple, red, orange, yellow, green, gray
+    case purple, red, orange, yellow, green, gray
 
     public var hsl: (h: Double, s: Double, l: Double) {
         switch self {
-        case .blue: return (219, 0.99, 0.53)
         case .purple: return (279, 0.67, 0.52)
         case .red: return (1, 0.99, 0.60)
         case .orange: return (34, 0.91, 0.45)

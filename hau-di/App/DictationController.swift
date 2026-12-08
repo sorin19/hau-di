@@ -55,6 +55,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var processing: ProcessingState = .idle
     @Published private(set) var lastEntry: HistoryEntry?
     @Published private(set) var lastError: String?
+    /// Texts ready while the user was elsewhere, waiting until they are back in their field (TextInserter).
+    @Published private(set) var waitingTexts: [TextInserter.WaitingText] = []
 
     /// Called when a permission is missing (opens the settings window).
     var onNeedsPermissions: (() -> Void)?
@@ -81,6 +83,8 @@ final class DictationController: ObservableObject {
     private var contextTask: Task<FocusSnapshot, Never>?
     private var revealTask: Task<Void, Never>?
     private var processingChain: Task<Void, Never>?
+    /// The current recording's pieces, transcribed while the user is still speaking.
+    private var live: LiveTranscription?
     /// The last dictation inserted and its field: a dictation started before it appeared didn't see it.
     private var lastInsertion: (insertion: SmartSpacing.Insertion, target: FocusSnapshot)?
 
@@ -101,6 +105,9 @@ final class DictationController: ObservableObject {
             MainActor.assumeIsolated { self?.overlay.model.push(level: level) }
         }
         observeInterruptions()
+        inserter.onWaitingInserted = { [weak self] item in self?.waitingTextInserted(item) }
+        inserter.onWaitingDropped = { [weak self] item, reason in self?.waitingTextDropped(item, reason: reason) }
+        inserter.onWaitingChanged = { [weak self] texts in self?.waitingTextsChanged(texts) }
     }
 
     /// Screen locked, screensaver started (e.g. a manual lock), sleep or another user: the dictation in progress isn't
@@ -128,28 +135,14 @@ final class DictationController: ObservableObject {
         finishRecording(insert: false)
     }
 
-    var isBusy: Bool { recording != .idle || pendingJobs > 0 }
-
     var statusTint: StatusTint {
         if case .recording = recording { return .recording }
         switch processing {
-        case .idle: return .idle
+        // Purple while texts wait for the user (as when a text is inserted): the pill only shows it for a moment.
+        case .idle: return waitingTexts.isEmpty ? .idle : .inserting
         case .transcribing: return .transcribing
         case .correcting: return .correcting
         case .inserting: return .inserting
-        }
-    }
-
-    var statusText: String {
-        switch recording {
-        case .recording(let handsFree): return handsFree ? "Recording (hands-free)…" : "Recording…"
-        case .idle: break
-        }
-        switch processing {
-        case .idle: return "Ready"
-        case .transcribing: return "Transcribing…"
-        case .correcting: return "Correcting with Claude…"
-        case .inserting: return "Inserting text…"
         }
     }
 
@@ -161,6 +154,9 @@ final class DictationController: ObservableObject {
         case .handsFreeStarted: beginRecording(handsFree: true)
         case .pressEnded, .handsFreeStopRequested: finishRecording()
         case .pressAborted, .tapped: abortRecording(silently: true)
+        // The lock key while holding: the recording in progress goes on hands-free (it never starts one).
+        case .lockedHandsFree:
+            if case .recording = recording { beginRecording(handsFree: true) }
         }
     }
 
@@ -212,20 +208,38 @@ final class DictationController: ObservableObject {
             let pid = front.processIdentifier
             let name = front.localizedName
             let bundle = front.bundleIdentifier
+            // With General → "Picture of the window": the window as it is now, in case the text ends up waiting.
+            let wantsPicture = settings.waitingWindowPictures && settings.insertionWhenAway == .waitForReturn
             contextTask = Task.detached(priority: .userInitiated) {
-                FocusInspector.capture(pid: pid, appName: name, bundleID: bundle, includeTextBeforeCursor: includeField)
+                var snapshot = FocusInspector.capture(pid: pid, appName: name, bundleID: bundle,
+                                                      includeTextBeforeCursor: includeField)
+                if wantsPicture {
+                    snapshot.picture = await WindowCapture.picture(of: pid, field: snapshot.field?.element)
+                }
+                return snapshot
             }
         } else {
             contextTask = nil
         }
 
+        // While the user speaks: wake Whisper if it has been idle, and open the connection to Claude, so neither
+        // costs time once they stop.
+        transcription.warmUpIfIdle()
+        prewarmClaudeConnection()
+
         let deviceUID = settings.microphoneUID
         let recorder = self.recorder
+        // A long dictation goes to Whisper in pieces while the user is still speaking.
+        live?.cancel()
+        live = LiveTranscription(transcription: transcription, language: settings.language,
+                                 recorded: { start in await recorder.recorded(from: start) })
         Task { [weak self] in
             do {
                 try await recorder.start(deviceUID: deviceUID)
             } catch {
                 guard let self, self.sessionID == session, case .recording = self.recording else { return }
+                self.live?.cancel()
+                self.live = nil
                 self.recording = .idle
                 self.monitor.resetStateMachine()
                 self.updateEscapeCapture()
@@ -252,6 +266,8 @@ final class DictationController: ObservableObject {
         revealTask?.cancel()
         contextTask?.cancel()
         contextTask = nil
+        live?.cancel()
+        live = nil
         recorder.cancel()
         updateEscapeCapture()
         if silently {
@@ -278,6 +294,10 @@ final class DictationController: ObservableObject {
         if processing == .idle { processing = .transcribing }
         overlay.show(.transcribing)
 
+        // No more cuts: the recorder may start the next recording before this one is processed.
+        let live = self.live
+        self.live = nil
+        live?.stop()
         let recorder = self.recorder
         let stopTask = Task { await recorder.stop() }
         let previous = processingChain
@@ -285,7 +305,7 @@ final class DictationController: ObservableObject {
             let samples = await stopTask.value
             await previous?.value
             guard let self else { return }
-            await self.process(samples: samples, context: context, generation: generation, insert: insert)
+            await self.process(samples: samples, context: context, generation: generation, insert: insert, live: live)
             self.pendingJobs -= 1
             // The state left over from the finished job is no longer valid: next comes another job, or idle.
             self.processing = self.pendingJobs == 0 ? .idle : .transcribing
@@ -306,7 +326,10 @@ final class DictationController: ObservableObject {
         return snapshot
     }
 
-    private func process(samples: [Float], context: Task<FocusSnapshot, Never>?, generation: Int, insert: Bool) async {
+    private func process(samples: [Float], context: Task<FocusSnapshot, Never>?, generation: Int, insert: Bool,
+                         live: LiveTranscription?) async {
+        // Whatever happens below, pieces still being transcribed are of no more use afterwards.
+        defer { live?.cancel() }
         guard generation == cancelGeneration else { return }
         let audioDuration = Double(samples.count) / AudioRecorder.sampleRate
         guard audioDuration >= 0.3, AudioAnalysis.containsSpeech(samples) else {
@@ -327,8 +350,12 @@ final class DictationController: ObservableObject {
         let transcriptionStart = Date()
         let transcript: SpeechTranscript
         do {
-            transcript = try await transcription.transcribe(samples, language: settings.language,
-                                                            vocabulary: settings.whisperVocabulary)
+            if let live {
+                // Only what was said after the last piece is left (all of it, for a short dictation).
+                transcript = try await live.finish(samples)
+            } else {
+                transcript = try await transcription.transcribe(samples, language: settings.language)
+            }
         } catch {
             guard generation == cancelGeneration else { return }
             fail("Transcription failed: \(error.localizedDescription)")
@@ -356,12 +383,15 @@ final class DictationController: ObservableObject {
         var usage: CorrectionUsage?
         /// The budget message on the pill: reached (no correction) or the 80% warning.
         var budgetMessage: String?
+        /// The budget is reached: the text goes in as Whisper heard it.
+        var budgetReached = false
 
         if settings.correctionEnabled {
             if apiKeys.hasKey, budget.status(limit: settings.monthlyBudget) == .exceeded {
                 // The monthly budget is reached: until the next month, the text is inserted as Whisper transcribed it.
                 note = "No AI correction: the monthly budget (\(CostFormat.usd(settings.monthlyBudgetUSD))) has been reached."
                 budgetMessage = "Inserted without AI correction:\nmonthly budget reached."
+                budgetReached = true
             } else if apiKeys.hasKey, let key = apiKeys.apiKey {
                 processing = .correcting
                 showIfIdle(.correcting)
@@ -405,6 +435,7 @@ final class DictationController: ObservableObject {
                     budgetMessage = budgetWarning()
                 }
                 models.refreshIfStale(apiKey: key)
+                lastClaudeConnection = Date()
             } else {
                 // No key: insert the raw text without treating this as an error (the menu shows the hint).
                 note = "No AI correction: the API key is missing."
@@ -426,6 +457,8 @@ final class DictationController: ObservableObject {
             ? SmartSpacing.adjust(finalText, precedingText: snapshot?.textBeforeCursor) : finalText
         processing = .inserting
         var insertionFailed = false
+        /// The app whose field the text waits for, when the user had left it (TextInserter).
+        var waitingFor: String?
         if !insert {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
@@ -433,9 +466,15 @@ final class DictationController: ObservableObject {
             note = [note, Self.interruptedNote].compactMap { $0 }.joined(separator: " ")
         } else {
             do {
-                try await inserter.insert(inserted, method: settings.insertionMethod,
-                                          restoreClipboard: settings.restoreClipboard, target: snapshot)
-                if let snapshot { lastInsertion = (SmartSpacing.Insertion(text: inserted, at: Date()), snapshot) }
+                let outcome = try await inserter.insert(inserted, method: settings.insertionMethod,
+                                                        restoreClipboard: settings.restoreClipboard, target: snapshot,
+                                                        whenAway: settings.insertionWhenAway,
+                                                        uncorrected: correctionFailed || budgetReached)
+                if outcome == .waiting {
+                    waitingFor = snapshot?.appName ?? TextInserter.unknownApp
+                } else if let snapshot {
+                    lastInsertion = (SmartSpacing.Insertion(text: inserted, at: Date()), snapshot.withoutPicture)
+                }
             } catch {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
@@ -466,7 +505,13 @@ final class DictationController: ObservableObject {
             showIfIdle(.message(Self.interruptedNote, isError: true), flash: Self.errorMessageDuration)
             return
         }
-        if correctionFailed, let note {
+        if let waitingFor {
+            // Not inserted yet: it goes in when the user is back in the field (TextInserter); "Inserted" comes then.
+            if correctionFailed, let note { lastError = note }
+            let tab = WaitingPlace.tab(windowTitle: snapshot?.windowTitle, appName: snapshot?.appName)
+            showIfIdle(.waiting(app: waitingFor, tab: tab, uncorrected: correctionFailed || budgetReached),
+                       flash: Self.waitingPillDuration)
+        } else if correctionFailed, let note {
             lastError = note
             showIfIdle(.message("Inserted without AI correction.\n\(correctionFailureReason)", isError: true),
                        flash: Self.errorMessageDuration)
@@ -475,6 +520,76 @@ final class DictationController: ObservableObject {
         } else {
             showIfIdle(.success, flash: 0.7)
         }
+    }
+
+    /// The texts that wait for the user: the menu bar icon turns purple, and its hint says what, where and until when.
+    private func waitingTextsChanged(_ texts: [TextInserter.WaitingText]) {
+        waitingTexts = texts
+        let items = texts.map { item in
+            WaitingPlace.Item(app: item.target.appName ?? TextInserter.unknownApp,
+                              tab: WaitingPlace.tab(windowTitle: item.target.windowTitle, appName: item.target.appName),
+                              text: item.text, deadline: item.deadline, uncorrected: item.uncorrected)
+        }
+        if settings.waitingWindowPictures {
+            // A plain hint can't show pictures: a small panel under the icon shows the same, with the windows.
+            MenuBarTooltip.set(nil)
+            WaitingPreview.shared.update(zip(items, texts).map { item, text in
+                WaitingPreview.Entry(item: item, picture: text.target.picture,
+                                     appIcon: NSRunningApplication(processIdentifier: text.target.pid)?.icon)
+            })
+        } else {
+            WaitingPreview.shared.update([])
+            MenuBarTooltip.set(WaitingPlace.hint(for: items))
+        }
+    }
+
+    /// Right click on the menu bar icon → "Discard": nothing waiting gets pasted any more; the texts stay in History.
+    func discardWaitingTexts() {
+        inserter.discardWaiting()
+    }
+
+    /// When the connection to Anthropic was last opened or used.
+    private var lastClaudeConnection: Date?
+
+    /// Opens the connection to Anthropic ahead of the correction (TLS, HTTP/2), unless it was used in the last 30 s
+    /// and is still open. Only when the correction will run.
+    private func prewarmClaudeConnection() {
+        guard settings.correctionEnabled, apiKeys.hasKey,
+              Date().timeIntervalSince(lastClaudeConnection ?? .distantPast) > 30 else { return }
+        lastClaudeConnection = Date()
+        let corrector = self.corrector
+        Task.detached(priority: .utility) { await corrector.prewarmConnection() }
+    }
+
+    /// A text that waited for the user is now in its field: the next dictation there continues it (smart spacing).
+    private func waitingTextInserted(_ item: TextInserter.WaitingText) {
+        lastInsertion = (SmartSpacing.Insertion(text: item.text, at: Date()), item.target.withoutPicture)
+        showIfIdle(.success, flash: 0.7)
+    }
+
+    /// A text waited in vain (its time ran out, or its app was quit): it stays in History, or with History off, goes
+    /// to the clipboard.
+    private func waitingTextDropped(_ item: TextInserter.WaitingText, reason: TextInserter.DropReason) {
+        let app = item.target.appName ?? TextInserter.unknownApp
+        let place: String
+        if settings.historyEnabled {
+            place = "It's in History."
+        } else {
+            // Without the space added before it for the field.
+            let text = String(item.text.drop(while: { $0 == " " }))
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            place = "It's in the clipboard."
+        }
+        let message: String
+        switch reason {
+        case .expired:
+            message = "The text for \(app) waited \(AwayInsertion.maxWaitText) and wasn't inserted. \(place)"
+        case .appClosed:
+            let subject = app == TextInserter.unknownApp ? "The original app" : app
+            message = "\(subject) was closed before you got back, so the text wasn't inserted. \(place)"
+        }
+        showIfIdle(.message(message, isError: false), flash: Self.errorMessageDuration)
     }
 
     /// "You've used 82% of your monthly budget: $16.40 of $20.00."
@@ -517,6 +632,9 @@ final class DictationController: ObservableObject {
         guard recording == .idle, pendingJobs == 0 else { return }
         overlay.hideIfPersistent()
     }
+
+    /// How long the pill says where a ready text waits; after that, the purple menu bar icon and its hint say it.
+    private static let waitingPillDuration: TimeInterval = 8
 
     /// How long an error message (Claude correction, microphone, transcription, insertion) stays on screen,
     /// so it can be read.

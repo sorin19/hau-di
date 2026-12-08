@@ -4,8 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 mkdir -p dist
-# Haudi.zip is the archive from before the rename: delete it, so that it is not downloaded by mistake.
-rm -f dist/hau-di.zip dist/Haudi.zip
+rm -f dist/hau-di.zip
 STAGE="$(mktemp -d)"
 mkdir -p "$STAGE/hau-di"
 cp -R hau-di.xcodeproj hau-di Config Tools README.md LICENSE BRANDING.md THIRD_PARTY_NOTICES.md .gitignore .gitattributes "$STAGE/hau-di/"

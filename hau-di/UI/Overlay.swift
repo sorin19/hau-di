@@ -9,6 +9,9 @@ enum OverlayMode: Equatable {
     case correcting
     case success
     case message(String, isError: Bool)
+    /// The text is ready, but the user has left its field: it goes in when they are back. `tab`: the window title
+    /// at the start (in Terminal, the tab's name); `uncorrected`: it didn't go through Claude.
+    case waiting(app: String, tab: String?, uncorrected: Bool)
 }
 
 @MainActor
@@ -71,7 +74,10 @@ final class OverlayController {
     func show(_ mode: OverlayMode) {
         hideTask?.cancel()
         hideTask = nil
-        if case .recording = mode, model.mode != mode { model.resetLevels() }
+        // A new recording starts with an empty waveform; going hands-free mid-recording (the lock key) keeps it.
+        if case .recording = mode {
+            if case .recording = model.mode {} else { model.resetLevels() }
+        }
         model.mode = mode
         guard isEnabled else { return }
         let panel = ensurePanel()
@@ -156,9 +162,23 @@ struct OverlayView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .frame(width: Self.pillWidth)
+            .background {
+                if isWaiting { WaitingGlow(color: Self.strong(.purple)) }
+            }
             .modifier(PillGlass())
+            .overlay {
+                if isWaiting { pillShape.strokeBorder(Self.strong(.purple), lineWidth: 1.5) }
+            }
             .padding(model.atTop ? .top : .bottom, 6)
     }
+
+    private var isWaiting: Bool {
+        if case .waiting = model.mode { return true }
+        return false
+    }
+
+    /// The "!" on the yellow rhombus.
+    private static let warningInk = Color(red: 0.23, green: 0.16, blue: 0)
 
     /// The palette's base colors (the strongest ones), on any theme: on glass, the lighter variant gets lost.
     private static func strong(_ tone: BrandTone) -> Color {
@@ -199,7 +219,11 @@ struct OverlayView: View {
         case .message(_, let isError):
             StatusDiamond(color: Self.strong(isError ? .yellow : .gray),
                           glyph: isError ? .exclamation : .info,
-                          glyphColor: isError ? Color(red: 0.23, green: 0.16, blue: 0) : .white)
+                          glyphColor: isError ? Self.warningInk : .white)
+                .frame(width: 14, height: 14)
+        case .waiting:
+            // The color of the text (as on "Inserted"), pulsing: ready, waiting for you.
+            StatusDiamond(color: Self.strong(.purple), pulsing: true)
                 .frame(width: 14, height: 14)
         }
     }
@@ -220,18 +244,47 @@ struct OverlayView: View {
             label("Inserted")
         case .message(let text, _):
             label(text)
+        case .waiting(let app, let tab, _):
+            waitingLabel(app: app, tab: tab)
         }
     }
 
-    /// Right: the lock in hands-free mode; otherwise the space stays empty.
+    /// Right: the lock in hands-free mode; while a text waits, the arrow back to it (or, if it didn't go through
+    /// Claude, the yellow rhombus with "!"); otherwise the space stays empty.
     @ViewBuilder
     private var trailing: some View {
-        if case .recording(handsFree: true) = model.mode {
+        switch model.mode {
+        case .recording(handsFree: true):
             Image(systemName: "lock.fill")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
-        } else {
+        case .waiting(_, _, let uncorrected):
+            if uncorrected {
+                StatusDiamond(color: Self.strong(.yellow), glyph: .exclamation, glyphColor: Self.warningInk)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Self.strong(.purple))
+            }
+        default:
             Color.clear
+        }
+    }
+
+    /// "Terminal · server logs…" on one line, whatever the tab's name: the name is cut, the pill keeps its size.
+    /// The app goes first and is cut only if it doesn't fit by itself.
+    private func waitingLabel(app: String, tab: String?) -> some View {
+        HStack(spacing: 0) {
+            Text(app)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if let tab {
+                Text(" · " + tab)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
     }
 
@@ -271,10 +324,29 @@ struct WaveformView: View {
     }
 }
 
+/// The pill's outline, for the glass, the border and the glow.
+private let pillShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+
+/// The pill's background while a text waits: a purple tint that breathes with the rhombus (the same rhythm as
+/// StatusDiamond's pulse: strongest when the rhombus is brightest), to catch the eye without blinking.
+private struct WaitingGlow: View {
+    let color: Color
+
+    var body: some View {
+        pillShape
+            .fill(color)
+            .phaseAnimator([0.30, 0.10]) { content, opacity in
+                content.opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: 0.7)
+            }
+    }
+}
+
 /// The pill's background: the system glass. On macOS 26, Liquid Glass; on macOS 14-15, the classic blur.
 /// Both follow the options in System Settings: light/dark theme, Reduce Transparency, Increase Contrast.
 private struct PillGlass: ViewModifier {
-    private let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+    private let shape = pillShape
     @Environment(\.colorScheme) private var colorScheme
 
     /// A 1 px (1 pt) border, the inverse of the system theme: black on the light theme (white pill),

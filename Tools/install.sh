@@ -5,10 +5,6 @@
 #   ./Tools/install.sh                           builds the current sources and installs
 #   ./Tools/install.sh ~/Downloads/hau-di.zip    first updates the project from the zip (keeping the Team chosen in Xcode),
 #                                                then builds and installs
-#
-# The move from the old name (Haudi, until 2026-11-23) is automatic:
-#   - if the project has no Team, it takes it from the old Haudi/ project next to it (../Haudi/Haudi.xcodeproj);
-#   - stops and deletes /Applications/Haudi.app, then clears the old permissions (ro.cx.app.haudi).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,10 +18,6 @@ APP_NAME="hau-di"
 BUNDLE_ID="ro.cx.app.hau-di"
 APP_DEST="/Applications/hau-di.app"
 PBX="$ROOT/hau-di.xcodeproj/project.pbxproj"
-# The old versions, cleaned up on install: bundle IDs, apps and processes.
-LEGACY_BUNDLE_IDS=("ro.cx.app.haudi" "ro.haudi.app")
-LEGACY_APPS=("/Applications/Haudi.app")
-LEGACY_PROCESSES=("Haudi")
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 cd "$ROOT"
@@ -66,23 +58,14 @@ if [ $# -ge 1 ]; then
   echo "-> Updating the project from $ZIP..."
   rsync -a --delete "$SRC/hau-di/" "$ROOT/hau-di/"
   rsync -a --exclude 'xcuserdata' "$SRC/hau-di.xcodeproj/" "$ROOT/hau-di.xcodeproj/"
-  rsync -a "$SRC/Tools/" "$ROOT/Tools/"
+  # --delete: a script or test removed from the project goes away here too (and so from GitHub at the next publish).
+  rsync -a --delete "$SRC/Tools/" "$ROOT/Tools/"
   rsync -a "$SRC/Config/" "$ROOT/Config/"
   for f in README.md LICENSE BRANDING.md THIRD_PARTY_NOTICES.md .gitignore .gitattributes; do
     if [ -f "$SRC/$f" ]; then rsync -a "$SRC/$f" "$ROOT/$f"; fi
   done
 fi
 
-# No Team in the project (new zip or freshly unpacked project): take it from the old Haudi project, if it is next to it.
-if [ -z "$TEAM" ]; then
-  for old in "$ROOT/../Haudi/Haudi.xcodeproj/project.pbxproj" "$ROOT/Haudi.xcodeproj/project.pbxproj"; do
-    TEAM="$(team_of "$old")"
-    if [ -n "$TEAM" ]; then
-      echo "   Signing Team taken from the old project: $old"
-      break
-    fi
-  done
-fi
 if [ -n "$TEAM" ]; then
   sed -i '' -E "s/DEVELOPMENT_TEAM = \"\";/DEVELOPMENT_TEAM = $TEAM;/g" "$PBX"
   echo "   Signing Team: $TEAM"
@@ -118,59 +101,21 @@ fi
 APP="$BUILD/DerivedData/Build/Products/Release/hau-di.app"
 [ -d "$APP" ] || { echo "Build succeeded, but cannot find $APP"; exit 1; }
 
-# The bundle IDs of the apps installed so far (the current one and the old ones).
-PREVIOUS_IDS=""
-for app in "$APP_DEST" "${LEGACY_APPS[@]}"; do
-  if [ -d "$app" ]; then
-    id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
-    PREVIOUS_IDS="$PREVIOUS_IDS $id"
-  fi
-done
-
-for proc in "$APP_NAME" "${LEGACY_PROCESSES[@]}"; do
-  if pgrep -x "$proc" >/dev/null; then
-    echo "-> Stopping the running $proc instance..."
-    pkill -x "$proc" || true
-    for _ in $(seq 1 20); do
-      pgrep -x "$proc" >/dev/null || break
-      sleep 0.25
-    done
-  fi
-done
+if pgrep -x "$APP_NAME" >/dev/null; then
+  echo "-> Stopping the running $APP_NAME instance..."
+  pkill -x "$APP_NAME" || true
+  for _ in $(seq 1 20); do
+    pgrep -x "$APP_NAME" >/dev/null || break
+    sleep 0.25
+  done
+fi
 
 echo "-> Installing to $APP_DEST..."
 rm -rf "$APP_DEST"
 ditto "$APP" "$APP_DEST"
-for app in "${LEGACY_APPS[@]}"; do
-  if [ -d "$app" ]; then
-    echo "-> Deleting the old version $app..."
-    "$LSREGISTER" -u "$app" >/dev/null 2>&1 || true
-    rm -rf "$app"
-  fi
-done
 # macOS caches icons: announce that the app has changed, so that the new icon shows up.
 touch "$APP_DEST"
 "$LSREGISTER" -f "$APP_DEST" >/dev/null 2>&1 || true
 
-# Moving from an old bundle ID: macOS sees the app as a new one. Remove the old entries
-# from Accessibility / Microphone, so that the old version does not stay in the lists too.
-CHANGED_ID=""
-for legacy in "${LEGACY_BUNDLE_IDS[@]}"; do
-  case " $PREVIOUS_IDS " in *" $legacy "*) found=1 ;; *) found="" ;; esac
-  if [ -n "$found" ] || [ -n "${HAU_DI_RESET_LEGACY:-}" ]; then
-    [ -n "$found" ] && CHANGED_ID="$legacy"
-    echo "-> Clearing the old permissions for $legacy..."
-    tccutil reset Accessibility "$legacy" >/dev/null 2>&1 || echo "   (Accessibility: remove the old entry from the list manually)"
-    tccutil reset Microphone "$legacy" >/dev/null 2>&1 || true
-    tccutil reset ListenEvent "$legacy" >/dev/null 2>&1 || true
-    tccutil reset PostEvent "$legacy" >/dev/null 2>&1 || true
-  fi
-done
-
 open "$APP_DEST"
 echo "OK: hau-di ($BUNDLE_ID, build $BUILD_NUMBER) is running from /Applications; you can close Xcode."
-if [ -n "$CHANGED_ID" ]; then
-  echo "   New ID ($CHANGED_ID -> $BUNDLE_ID): grant Microphone and Accessibility again in the Start window"
-  echo "   and turn on General -> Launch hau-di at login again. The settings, history, models and API key"
-  echo "   are moved automatically (macOS may ask for your password once, for the key in the Keychain)."
-fi

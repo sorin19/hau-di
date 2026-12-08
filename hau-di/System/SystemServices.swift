@@ -53,20 +53,6 @@ enum KeychainStore {
     static func delete() {
         SecItemDelete(baseQuery as CFDictionary)
     }
-
-    /// A key saved by a version with an old bundle ID: we copy it to the current ID and delete the old one.
-    /// macOS may ask once for the login password to grant access (the item was created by "another" app).
-    static func migrateLegacyKey() -> String? {
-        for legacyID in AppInfo.legacyBundleIDs where legacyID != AppInfo.bundleID {
-            let legacyService = service(for: legacyID)
-            guard let value = read(service: legacyService) else { continue }
-            if save(value) {
-                SecItemDelete(query(service: legacyService) as CFDictionary)
-            }
-            return value
-        }
-        return nil
-    }
 }
 
 /// The API key, kept in memory (we read the Keychain only once).
@@ -74,18 +60,8 @@ enum KeychainStore {
 final class APIKeyStore: ObservableObject {
     @Published private(set) var apiKey: String?
 
-    private static let legacyMigrationKey = "legacyKeychainMigrationAttempted"
-
     init() {
-        if let key = KeychainStore.read() {
-            apiKey = key
-        } else if !UserDefaults.standard.bool(forKey: Self.legacyMigrationKey) {
-            // A single attempt: if the user denies access, we don't ask again on every launch.
-            UserDefaults.standard.set(true, forKey: Self.legacyMigrationKey)
-            apiKey = KeychainStore.migrateLegacyKey()
-        } else {
-            apiKey = nil
-        }
+        apiKey = KeychainStore.read()
     }
 
     var hasKey: Bool { !(apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -123,13 +99,12 @@ final class PermissionsManager: ObservableObject {
     private var timer: Timer?
 
     enum Pane {
-        case microphone, accessibility, inputMonitoring, keyboard
+        case microphone, accessibility, keyboard
 
         var url: URL {
             switch self {
             case .microphone: return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
             case .accessibility: return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-            case .inputMonitoring: return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
             case .keyboard: return URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
             }
         }
@@ -172,11 +147,6 @@ final class PermissionsManager: ObservableObject {
     func requestAccessibility() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
-        refresh()
-    }
-
-    func requestInputMonitoring() {
-        _ = CGRequestListenEventAccess()
         refresh()
     }
 

@@ -2,18 +2,14 @@ import Foundation
 
 /// Splits a long recording into pieces that Whisper can transcribe whole.
 ///
-/// Whisper (in WhisperKit 1.1) writes the text of each piece of audio into a context of 224 tokens, which also holds
-/// the dictionary prompt. When a piece holds more speech than fits, the text simply stops, mid-sentence, and the rest
-/// of the piece is lost. So pieces are kept short enough for the tokens left after the prompt, and each one ends in
-/// the longest pause available (usually between sentences or phrases), never right at the limit. Each cut gets a few
-/// seconds to look for that pause in, even if that takes one more piece.
+/// Whisper (in WhisperKit 1.1) writes the text of each piece of audio into a context of 224 tokens. When a piece holds
+/// more speech than fits, the text simply stops, mid-sentence, and the rest of the piece is lost. So pieces are kept
+/// within one window, and each one ends in the longest pause available (usually between sentences or phrases), never
+/// right at the limit. Each cut gets a few seconds to look for that pause in, even if that takes one more piece.
 ///
 /// Each piece is transcribed on its own: Whisper doesn't see the text of the piece before it (WhisperKit's own
 /// split didn't pass it on either). Cutting in the longest pause keeps sentences whole as often as possible.
 public enum AudioSplitter {
-    /// Text tokens of a fast, continuous dictation, per second of audio. Measured on real dictations in Romanian:
-    /// 3.2 on average, 4.2 for the fastest tenth, 5.6 at most over a whole dictation.
-    public static let tokensPerSecond = 6.0
     /// A piece is never longer than one Whisper window (30 s), with a margin.
     public static let longestPiece = 28.0
     /// Nor shorter than this, except for a recording that is short as a whole: WhisperKit doesn't decode a piece
@@ -21,23 +17,16 @@ public enum AudioSplitter {
     public static let shortestPiece = 2.0
     /// Each cut has at least this much room in which to look for a pause; a phrase rarely runs longer without one.
     /// With the fewest pieces alone, a recording just under a multiple of the longest piece leaves its cuts almost
-    /// no room: 35 s in pieces of 17.8 s would have to be cut between 17.2 and 17.8 s, often in the middle of a word.
+    /// no room: 55 s in pieces of 28 s would have to be cut between 27 and 28 s, often in the middle of a word.
     public static let minimumRoom = 3.0
     /// Loudness is measured over frames this long...
     static let frameSeconds = 0.03
     /// ...this far apart, which are also the candidate cut points.
     static let searchStep = 0.01
 
-    /// WhisperKit 1.1 stops a piece's text when the context reaches 223 tokens: <|startofprev|> and the prompt
-    /// (only if there is one), 4 special tokens (start of transcript, language, task, no timestamps), then the text.
-    public static func textTokens(promptTokens: Int) -> Int {
-        223 - 4 - (promptTokens > 0 ? 1 + promptTokens : 0)
-    }
-
-    /// The longest piece whose speech still fits in the given number of text tokens (between 10 s and longestPiece).
-    public static func maxPieceSeconds(textTokens: Int) -> Double {
-        min(longestPiece, max(10, Double(textTokens) / tokensPerSecond))
-    }
+    /// The text a piece can hold: WhisperKit 1.1 stops a piece's text when the context reaches 223 tokens, 4 of them
+    /// special (start of transcript, language, task, no timestamps).
+    public static let textTokens = 223 - 4
 
     /// The pieces, as ranges of samples: in order, without gaps or overlaps, each at most maxSeconds long.
     /// A recording that fits stays whole.
@@ -83,6 +72,24 @@ public enum AudioSplitter {
     /// long as allowed. Without any pause (continuous speech), the quietest moment.
     static func cutPoint(in samples: [Float], from lower: Int, to upper: Int, sampleRate: Int) -> Int {
         guard lower < upper else { return lower }
+        let frames = frameLevels(in: samples, from: lower, to: upper, sampleRate: sampleRate)
+        let threshold = quietThreshold(frames.levels)
+
+        var best = (start: 0, length: 0)
+        var runStart = 0
+        for (index, level) in frames.levels.enumerated() {
+            if level > threshold {
+                runStart = index + 1
+            } else if index - runStart + 1 >= best.length {
+                best = (runStart, index - runStart + 1)
+            }
+        }
+        return frames.centers[best.start + (best.length - 1) / 2]
+    }
+
+    /// The loudness (RMS) of a frame of frameSeconds around every searchStep between lower and upper (both included).
+    static func frameLevels(in samples: [Float], from lower: Int, to upper: Int,
+                            sampleRate: Int) -> (centers: [Int], levels: [Double]) {
         let half = max(1, Int(frameSeconds * Double(sampleRate)) / 2)
         let step = max(1, Int(searchStep * Double(sampleRate)))
         // Running sums of squares over [lower - half, upper + half), so each frame costs two lookups.
@@ -94,7 +101,7 @@ public enum AudioSplitter {
             sums[index - base + 1] = sums[index - base] + sample * sample
         }
         var centers: [Int] = []
-        var levels: [Double] = [] // RMS of the frame around each center
+        var levels: [Double] = []
         var center = lower
         while center <= upper {
             let from = max(base, center - half)
@@ -103,24 +110,17 @@ public enum AudioSplitter {
             levels.append(((sums[to - base] - sums[from - base]) / Double(max(1, to - from))).squareRoot())
             center = center == upper ? upper + 1 : min(center + step, upper)
         }
+        return (centers, levels)
+    }
 
-        // Quiet: at most 10 dB above the background (the quietest tenth of the frames) and at most 30% of the speech
-        // level (the loudest tenth), so that the quietest moments of continuous speech still count; never below
-        // -60 dBFS, nor below the quietest frame.
+    /// The level up to which a frame counts as quiet: at most 10 dB above the background (the quietest tenth of the
+    /// frames) and at most 30% of the speech level (the loudest tenth), so that the quietest moments of continuous
+    /// speech still count; never below -60 dBFS, nor below the quietest frame.
+    static func quietThreshold(_ levels: [Double]) -> Double {
         let sorted = levels.sorted()
+        guard let quietest = sorted.first else { return 0.001 }
         let background = sorted[sorted.count / 10]
         let speech = sorted[sorted.count * 9 / 10]
-        let threshold = max(min(background * 3.16, speech * 0.3), 0.001, sorted[0])
-
-        var best = (start: 0, length: 0)
-        var runStart = 0
-        for (index, level) in levels.enumerated() {
-            if level > threshold {
-                runStart = index + 1
-            } else if index - runStart + 1 >= best.length {
-                best = (runStart, index - runStart + 1)
-            }
-        }
-        return centers[best.start + (best.length - 1) / 2]
+        return max(min(background * 3.16, speech * 0.3), 0.001, quietest)
     }
 }

@@ -254,6 +254,36 @@ public enum HotkeyEvent: Equatable, Sendable {
     case handsFreeStarted
     /// In hands-free mode, the combination was pressed again: stop and process.
     case handsFreeStopRequested
+    /// While the combination was held, the lock key was pressed: the recording goes on hands-free (letting go of the
+    /// combination no longer stops it; pressing it again does).
+    case lockedHandsFree
+}
+
+/// The key that, pressed while holding the combination, keeps the recording going without holding it: for when a
+/// dictation turns out longer than planned.
+public enum LockKey: String, Codable, CaseIterable, Identifiable, Sendable {
+    case space
+    case tab
+    case off
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .space: return "Space"
+        case .tab: return "Tab"
+        case .off: return "Off"
+        }
+    }
+
+    /// The macOS virtual key code (kVK_Space, kVK_Tab).
+    public var keyCode: UInt16? {
+        switch self {
+        case .space: return 49
+        case .tab: return 48
+        case .off: return nil
+        }
+    }
 }
 
 /// Pure state machine for push-to-talk + hands-free double tap.
@@ -277,17 +307,21 @@ public struct HotkeyStateMachine: Sendable {
     /// How long after the press another key (or another modifier) means a shortcut (e.g. fn + arrows) and cancels
     /// the dictation. After that, a key pressed by mistake, or to stop the screensaver, no longer loses the recording.
     public var shortcutWindow: TimeInterval
+    /// The lock key (`LockKey`): at any moment while the combination is held, it switches to hands-free instead of
+    /// counting as a shortcut. nil: none.
+    public var lockKeyCode: UInt16?
 
     public private(set) var state: State = .idle
     public private(set) var pressed: Set<ModifierKey> = []
 
     public init(hotkey: Hotkey, handsFreeEnabled: Bool = true, tapThreshold: TimeInterval = 0.3, doubleTapWindow: TimeInterval = 0.4,
-                shortcutWindow: TimeInterval = 1.5) {
+                shortcutWindow: TimeInterval = 1.5, lockKeyCode: UInt16? = nil) {
         self.hotkey = hotkey
         self.handsFreeEnabled = handsFreeEnabled
         self.tapThreshold = tapThreshold
         self.doubleTapWindow = doubleTapWindow
         self.shortcutWindow = shortcutWindow
+        self.lockKeyCode = lockKeyCode
     }
 
     public mutating func modifiersChanged(_ newPressed: Set<ModifierKey>, at time: TimeInterval) -> [HotkeyEvent] {
@@ -353,10 +387,15 @@ public struct HotkeyStateMachine: Sendable {
         }
     }
 
-    /// A regular (non-modifier) key was pressed.
-    public mutating func keyDown(at time: TimeInterval) -> [HotkeyEvent] {
+    /// A regular (non-modifier) key was pressed; `keyCode` tells the lock key apart from the others.
+    public mutating func keyDown(at time: TimeInterval, keyCode: UInt16? = nil) -> [HotkeyEvent] {
         switch state {
         case .pressed(let since):
+            if let keyCode, keyCode == lockKeyCode {
+                // Still held: letting go of it now ends `.handsFreeHeld`, as after a double tap.
+                state = .handsFreeHeld
+                return [.lockedHandsFree]
+            }
             // After the shortcut window, the dictation continues (see shortcutWindow).
             guard time - since < shortcutWindow else { return [] }
             state = .waitingForRelease
@@ -374,9 +413,10 @@ public struct HotkeyStateMachine: Sendable {
         state = hotkey.overlaps(pressed) ? .waitingForRelease : .idle
     }
 
-    public mutating func updateConfiguration(hotkey: Hotkey, handsFreeEnabled: Bool) {
+    public mutating func updateConfiguration(hotkey: Hotkey, handsFreeEnabled: Bool, lockKeyCode: UInt16?) {
         self.hotkey = hotkey
         self.handsFreeEnabled = handsFreeEnabled
+        self.lockKeyCode = lockKeyCode
         reset()
     }
 }

@@ -35,9 +35,6 @@ public struct CorrectionOutcome: Sendable, Equatable {
     public var text: String
     public var servedBy: String?
     public var duration: TimeInterval
-    public var inputTokens: Int?
-    public var outputTokens: Int?
-    public var cacheReadTokens: Int?
     /// Tokens + estimated cost (list price).
     public var usage: CorrectionUsage?
     /// Parameters the model rejected (400), removed from the request: "speed", "fallbacks". The app remembers them.
@@ -57,6 +54,11 @@ public struct CorrectionError: Error, LocalizedError, Equatable {
 /// Text / data / intent correction through Claude.
 public final class ClaudeCorrector: @unchecked Sendable {
     private let client: AnthropicClient
+
+    /// Opens the connection to the API before the correction (see AnthropicClient.prewarm).
+    public func prewarmConnection() async {
+        await client.prewarm()
+    }
 
     public init(client: AnthropicClient = AnthropicClient()) {
         self.client = client
@@ -143,9 +145,6 @@ public final class ClaudeCorrector: @unchecked Sendable {
                     text: text,
                     servedBy: response.model,
                     duration: Date().timeIntervalSince(started),
-                    inputTokens: response.usage?.inputTokens,
-                    outputTokens: response.usage?.outputTokens,
-                    cacheReadTokens: response.usage?.cacheReadInputTokens,
                     usage: usage,
                     rejectedFeatures: rejected
                 )

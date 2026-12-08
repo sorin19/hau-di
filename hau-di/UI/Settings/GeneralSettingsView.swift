@@ -76,7 +76,12 @@ struct GeneralSettingsView: View {
                 }
 
                 Toggle("Double-tap for hands-free", isOn: $settings.handsFreeEnabled)
-                Text("Hold to dictate, release to insert. With hands-free: a double-tap starts continuous recording, another press stops it. Esc cancels at any time.")
+                Picker("Lock while holding", selection: $settings.lockKey) {
+                    ForEach(LockKey.allCases) { key in
+                        Text(key.title).tag(key)
+                    }
+                }
+                Text("Hold to dictate, release to insert. Hands-free: a double-tap starts continuous recording; or, while holding, press the lock key and let go when it suits you. Another press of the combination stops it. Esc cancels at any time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -90,6 +95,35 @@ struct GeneralSettingsView: View {
                 }
                 Toggle("Restore the clipboard after pasting", isOn: $settings.restoreClipboard)
                     .disabled(settings.insertionMethod != .paste)
+                Picker("If you've left the field", selection: $settings.insertionWhenAway) {
+                    ForEach(AwayInsertion.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                Text(Self.awayHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Picture of the window in the menu bar hint", isOn: $settings.waitingWindowPictures)
+                    .disabled(settings.insertionWhenAway != .waitForReturn)
+                    .onChange(of: settings.waitingWindowPictures) { _, isOn in
+                        if isOn { WindowCapture.requestAccess() }
+                    }
+                if settings.waitingWindowPictures, !WindowCapture.isAllowed {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Needs Screen Recording: allow hau-di in System Settings, then reopen it.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Open") { WindowCapture.openSettings() }
+                            .controlSize(.small)
+                    }
+                }
+                Text(Self.pictureHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle("Smart spacing (adds a space after existing text)", isOn: $settings.smartSpacing)
                 // The letters depend on the dictation language; English has no diacritics, so the option disappears.
                 if let label = settings.language.diacriticsLabel {
@@ -167,6 +201,16 @@ struct GeneralSettingsView: View {
         .formStyle(.grouped)
     }
 
+    /// Under "If you've left the field".
+    private static let awayHint = "For when the text is ready and you're in another window, tab or app. Native apps "
+        + "(TextEdit, Notes, Mail) get it right away, wherever you are; Terminal and most browsers only take it when "
+        + "they are in front. A text waits at most \(AwayInsertion.maxWaitText)."
+
+    /// Under "Picture of the window in the menu bar hint".
+    private static let pictureHint = "While a text waits, hovering over the menu bar icon shows where you were "
+        + "writing, at full size, and the whole window small, as they were when you started dictating. The pictures "
+        + "stay in memory only, until the text goes in. A right click on the icon discards the waiting texts."
+
     /// What "without diacritics" means in the dictation language.
     private var diacriticsHint: String {
         let language = settings.language
@@ -179,7 +223,7 @@ struct GeneralSettingsView: View {
         case .french: marks = "accents"; rule = " (ç → c, œ → oe)"
         default: marks = "accents"; rule = ""
         }
-        return "Off: the text is inserted without \(marks), the way \(language.englishName) is written without them\(rule). With Claude, the prompt asks for it; without Claude, they are removed from the transcript. Also in the menu bar."
+        return "Off: the text is inserted without \(marks), the way \(language.title) is written without them\(rule). With Claude, the prompt asks for it; without Claude, they are removed from the transcript. Also in the menu bar."
     }
 
     private func openLegal(_ name: String) {
@@ -214,7 +258,6 @@ struct TranscriptionSettingsView: View {
                 Text(WhisperModelOption.option(for: settings.whisperModel).note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Send the dictionary to Whisper as a hint", isOn: $settings.whisperDictionaryHint)
 
                 HStack(spacing: 10) {
                     SetupStatusIcon(status: transcription.setupStatus, busy: transcription.isBusy, size: 16)
@@ -232,7 +275,7 @@ struct TranscriptionSettingsView: View {
                     Spacer()
                     Button("Reload") { transcription.reload() }
                 }
-                Text("The first load of a model downloads its files and optimizes them for your Mac's Neural Engine (a few minutes). After that, it starts in a few seconds.")
+                Text("The first load of a model downloads its files and optimizes them for your Mac's chips (a few minutes). After that, it starts in a few seconds.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

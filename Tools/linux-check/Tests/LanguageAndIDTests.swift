@@ -6,14 +6,8 @@ final class UUIDv7Tests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_795_000_000.123)
         let uuid = UUIDv7.make(date: date)
         let text = uuid.uuidString.lowercased()
-        XCTAssertTrue(UUIDv7.isValid(text))
-        XCTAssertTrue(UUIDv7.isValid(text.uppercased()))
-        XCTAssertEqual(Array(text)[14], "7")
-        XCTAssertTrue("89ab".contains(Array(text)[19]))
-        XCTAssertEqual(UUIDv7.date(of: uuid).timeIntervalSince1970, 1_795_000_000.123, accuracy: 0.001)
-        // A v4 UUID (the old ID) is not v7 and gets replaced.
-        XCTAssertFalse(UUIDv7.isValid("3f2c1e9a-8b7d-4c6e-9f10-a1b2c3d4e5f6"))
-        XCTAssertFalse(UUIDv7.isValid("nu-e-uuid"))
+        XCTAssertEqual(Array(text)[14], "7", "version 7")
+        XCTAssertTrue("89ab".contains(Array(text)[19]), "RFC variant")
     }
 
     func testOrderedInTimeAndRandom() {
@@ -26,13 +20,7 @@ final class UUIDv7Tests: XCTestCase {
 }
 
 final class DictationLanguageTests: XCTestCase {
-    func testMigrationFromOldSettings() {
-        XCTAssertEqual(DictationLanguage.fromStored("ro+en").language, .romanian)
-        XCTAssertTrue(DictationLanguage.fromStored("ro+en").mixesEnglish)
-        XCTAssertEqual(DictationLanguage.fromStored("auto").language, .romanian)
-        XCTAssertTrue(DictationLanguage.fromStored(nil).mixesEnglish)
-        XCTAssertEqual(DictationLanguage.fromStored("hu").language, .hungarian)
-        XCTAssertFalse(DictationLanguage.fromStored("hu").mixesEnglish)
+    func testLanguageCodes() {
         XCTAssertEqual(DictationLanguage.allCases.map(\.code), ["ro", "en", "de", "fr", "es", "it", "hu"])
     }
 

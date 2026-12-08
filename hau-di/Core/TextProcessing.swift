@@ -149,6 +149,14 @@ public enum AudioAnalysis {
         return Double(loud * window) / Double(sampleRate)
     }
 
+    /// WhisperKit leaves this much out at the end of the audio (`DecodingOptions.windowClipTime`, against made-up text
+    /// at the end), before its first window: audio of one second or less isn't decoded at all, and the transcription
+    /// comes back empty, without an error.
+    public static let whisperClipSeconds = 1.0
+    /// The shortest audio handed to Whisper, with room above that clip: a short "Da" is padded to it, and the warm-ups
+    /// (silence) are this long, so that they really run the model.
+    public static let shortestForWhisper = 1.5
+
     /// Appends silence at the end (helps the last word get decoded correctly).
     public static func padded(_ samples: [Float], trailingSilence seconds: Double, minimumDuration: Double, sampleRate: Int = 16_000) -> [Float] {
         var result = samples
@@ -217,15 +225,5 @@ public enum Diacritics {
             scalars.append(scalar)
         }
         return String(scalars).precomposedStringWithCanonicalMapping
-    }
-}
-
-/// Number + noun, the way Romanian says it: "1 dictare", "5 dictari", "20 de dictari", "101 dictari".
-public enum RomanianCount {
-    public static func format(_ count: Int, singular: String, plural: String) -> String {
-        if count == 1 { return "1 \(singular)" }
-        let lastTwo = abs(count) % 100
-        let needsDe = abs(count) >= 20 && (lastTwo == 0 || lastTwo >= 20)
-        return "\(count) \(needsDe ? "de " : "")\(plural)"
     }
 }

@@ -1,21 +1,44 @@
+import CoreML
 import Foundation
 import WhisperKit
 
-/// Whisper run locally through WhisperKit (Core ML, Neural Engine on Apple Silicon).
-actor WhisperKitEngine: SpeechEngine {
+/// Whisper run locally through WhisperKit (Core ML: the encoder on the GPU, the decoder on the Neural Engine).
+actor WhisperKitEngine {
     private let variant: String
     private var pipe: WhisperKit?
-    /// The dictionary prompt for the last list received (recomputed only when the list changes).
-    private var promptCache: (vocabulary: [String], count: Int, tokens: [Int])?
-
-    /// The dictionary reaches Whisper as "previous text": at most this many terms and tokens. WhisperKit keeps only
-    /// the last 111 prompt tokens (224 / 2 - 1) and drops those before them, which are the first terms; and every
-    /// prompt token is one less for the text of each piece of audio (see AudioSplitter).
-    static let maxPromptTerms = 60
-    static let maxPromptTokens = 111
+    /// When the model last worked (a transcription or a warm-up).
+    private var lastUse: Date?
 
     init(variant: String) {
         self.variant = variant
+    }
+
+    /// Each part on the chip that runs it faster: the encoder, one large computation per piece of audio, on the GPU;
+    /// the decoder, one small step per token, on the Neural Engine. The log-mel spectrogram stays on the GPU, as
+    /// WhisperKit sets it. Core ML runs a part whose chip is missing on the CPU.
+    private static var computeOptions: ModelComputeOptions {
+        ModelComputeOptions(audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndNeuralEngine)
+    }
+
+    /// Idle longer than this, the model gets a warm-up when a dictation starts: after some minutes without work the
+    /// first transcription was slower, mostly in the encoder; within a few minutes it stays fast.
+    static let idleBeforeWarmUp: TimeInterval = 120
+
+    /// Silence for the warm-ups. Longer than WhisperKit's clip at the end of the audio, or it wouldn't run the model
+    /// at all (see AudioAnalysis.whisperClipSeconds).
+    private static let warmUpAudio = [Float](repeating: 0, count: Int(AudioAnalysis.shortestForWhisper * 16_000))
+
+    /// A transcription of silence, at most a few tokens long, while the user is still speaking: by the time they stop,
+    /// the encoder and the decoder are awake. Skipped if the model worked recently.
+    func warmUpIfIdle() async {
+        guard let pipe, Date().timeIntervalSince(lastUse ?? .distantPast) > Self.idleBeforeWarmUp else { return }
+        lastUse = Date()
+        let options = DecodingOptions(verbose: false, task: .transcribe, language: "en", temperatureFallbackCount: 0,
+                                      sampleLength: 4, usePrefillPrompt: true, skipSpecialTokens: true,
+                                      withoutTimestamps: true)
+        _ = try? await pipe.transcribe(audioArray: Self.warmUpAudio, decodeOptions: options)
+        lastUse = Date()
+        Log.asr.info("Model woken up before a dictation (idle over \(Int(Self.idleBeforeWarmUp)) s).")
     }
 
     static var downloadBase: URL { AppPaths.whisperKitBase }
@@ -29,8 +52,6 @@ actor WhisperKitEngine: SpeechEngine {
 
     /// Written by us only after WhisperKit.download has finished successfully.
     private static let completionMarker = ".hau-di-download-complete"
-    /// The marker written before the rename (Haudi): models downloaded back then stay valid.
-    private static let legacyCompletionMarker = ".haudi-download-complete"
 
     /// The essential files exist. The folders alone aren't enough: an interrupted download
     /// (e.g. the app relaunched from Xcode) leaves incomplete .mlmodelc folders.
@@ -49,9 +70,7 @@ actor WhisperKitEngine: SpeechEngine {
 
     static func isDownloaded(variant: String) -> Bool {
         let folder = localModelFolder(variant: variant)
-        let marked = [completionMarker, legacyCompletionMarker].contains { name in
-            FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
-        }
+        let marked = FileManager.default.fileExists(atPath: folder.appendingPathComponent(completionMarker).path)
         return marked && hasRequiredFiles(in: folder)
     }
 
@@ -61,7 +80,6 @@ actor WhisperKitEngine: SpeechEngine {
             _ = FileManager.default.createFile(atPath: marker.path, contents: Data())
         } else {
             try? FileManager.default.removeItem(at: marker)
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(legacyCompletionMarker))
         }
     }
 
@@ -109,10 +127,13 @@ actor WhisperKitEngine: SpeechEngine {
 
         self.pipe = pipe
 
-        // Warm-up: the first inference lazily initializes some Core ML resources.
+        // Warm-up: the first inference lazily initializes some Core ML resources (on the GPU it compiles them, which
+        // took seconds), so it happens here, before "Ready", and not in the first dictation.
         let warmup = DecodingOptions(verbose: false, task: .transcribe, language: "en", temperatureFallbackCount: 0,
-                                     usePrefillPrompt: true, skipSpecialTokens: true, withoutTimestamps: true)
-        _ = try? await pipe.transcribe(audioArray: [Float](repeating: 0, count: 16_000), decodeOptions: warmup)
+                                     sampleLength: 4, usePrefillPrompt: true, skipSpecialTokens: true,
+                                     withoutTimestamps: true)
+        _ = try? await pipe.transcribe(audioArray: Self.warmUpAudio, decodeOptions: warmup)
+        lastUse = Date()
     }
 
     private func download(progress: @escaping @Sendable (ModelLoadProgress) -> Void) async throws -> URL {
@@ -128,6 +149,7 @@ actor WhisperKitEngine: SpeechEngine {
             downloadBase: Self.downloadBase,
             modelFolder: folder.path,
             tokenizerFolder: Self.downloadBase,
+            computeOptions: Self.computeOptions,
             verbose: false,
             logLevel: .error,
             prewarm: true,
@@ -137,20 +159,13 @@ actor WhisperKitEngine: SpeechEngine {
         return try await WhisperKit(config)
     }
 
-    func transcribe(_ samples: [Float], language: DictationLanguage, vocabulary: [String]) async throws -> SpeechTranscript {
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> SpeechTranscript {
         guard let pipe else { throw SpeechEngineError.notLoaded }
-
-        var promptTokens: [Int]?
-        if !vocabulary.isEmpty, let tokenizer = pipe.tokenizer {
-            // The dictionary as "previous text": Whisper prefers these spellings. Whole terms only, as many as fit.
-            let prompt = promptTerms(vocabulary, tokenizer: tokenizer)
-            if !prompt.tokens.isEmpty { promptTokens = prompt.tokens }
-        }
 
         // The language is always forced (no detection): Whisper transcribes in the chosen language and doesn't
         // translate (see DictationLanguage).
         // No chunkingStrategy: long recordings are split here, into pieces short enough for their whole text to fit
-        // next to the prompt (WhisperKit's own split makes pieces of up to 30 s, whose end was lost).
+        // in one window (WhisperKit's own split makes pieces of up to 30 s, whose end was lost).
         let options = DecodingOptions(
             verbose: false,
             task: .transcribe,
@@ -160,13 +175,15 @@ actor WhisperKitEngine: SpeechEngine {
             usePrefillPrompt: true,
             detectLanguage: false,
             skipSpecialTokens: true,
-            withoutTimestamps: true,
-            promptTokens: promptTokens
+            withoutTimestamps: true
         )
-        let audio = AudioAnalysis.padded(samples, trailingSilence: 0.2, minimumDuration: 1.0)
-        let budget = AudioSplitter.textTokens(promptTokens: promptTokens?.count ?? 0)
-        let pieces = AudioSplitter.split(audio, maxSeconds: AudioSplitter.maxPieceSeconds(textTokens: budget))
+        let audio = AudioAnalysis.padded(samples, trailingSilence: 0.2,
+                                         minimumDuration: AudioAnalysis.shortestForWhisper)
+        let budget = AudioSplitter.textTokens
+        let pieces = AudioSplitter.split(audio, maxSeconds: AudioSplitter.longestPiece)
             .map { Array(audio[$0]) }
+        lastUse = Date()
+        defer { lastUse = Date() }
         let results = try await decode(pieces, options: options, budget: budget, splitsLeft: 2,
                                        speechLevel: AudioAnalysis.speechLevel(audio), pipe: pipe)
         let text = results.map(\.text).joined(separator: " ")
@@ -240,28 +257,6 @@ actor WhisperKitEngine: SpeechEngine {
         results.flatMap(\.segments).reduce(0) { count, segment in
             count + segment.tokens.filter { $0 < tokenizer.specialTokens.specialTokenBegin }.count
         }
-    }
-
-    /// How many dictionary terms (from the start of the list) reach Whisper; nil while the model isn't loaded.
-    func vocabularyReach(_ vocabulary: [String]) -> Int? {
-        guard let tokenizer = pipe?.tokenizer else { return nil }
-        return promptTerms(vocabulary, tokenizer: tokenizer).count
-    }
-
-    /// The first terms that fit whole in the prompt (at most maxPromptTerms terms and maxPromptTokens tokens).
-    private func promptTerms(_ vocabulary: [String], tokenizer: WhisperTokenizer) -> (count: Int, tokens: [Int]) {
-        if let cache = promptCache, cache.vocabulary == vocabulary { return (cache.count, cache.tokens) }
-        var result: (count: Int, tokens: [Int]) = (0, [])
-        if !vocabulary.isEmpty {
-            for count in 1...min(vocabulary.count, Self.maxPromptTerms) {
-                let prompt = " " + vocabulary.prefix(count).joined(separator: ", ")
-                let tokens = tokenizer.encode(text: prompt).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
-                if tokens.count > Self.maxPromptTokens { break }
-                result = (count, tokens)
-            }
-        }
-        promptCache = (vocabulary, result.count, result.tokens)
-        return result
     }
 
     /// A segment's words, with their probabilities. Special tokens (<|ro|>, the end token) are left out, and tokens

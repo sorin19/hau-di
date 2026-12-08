@@ -3,8 +3,7 @@
 
 Run: python3 Tools/make_icon.py
 
-The "blue" variant from design/hau-di-icons-preview.html: the shape from cx-ro-logo.svg (without text),
-drawn with 19 white stripes (30% of the pitch) on a blue gradient from the logo palette.
+The blue variant: the shape of the cx.ro logo (without text), drawn with 19 white stripes (30% of the pitch) on a blue gradient from the logo palette.
 
 The image is opaque over the whole surface (full-bleed): macOS 26 crops it to its own icon shape.
 An icon with transparent margins (the old 824x824 template) would be shown smaller, on a gray background.

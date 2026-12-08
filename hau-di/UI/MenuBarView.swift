@@ -282,6 +282,8 @@ enum MenuBarPanel {
     /// The panel's window, found by MenuBarPanelReader when the panel is shown.
     fileprivate static weak var window: NSWindow?
 
+    static var isOpen: Bool { window?.isVisible == true }
+
     static func close() {
         guard let panel = window, panel.isVisible else { return }
         // The click is handled on the spot, so SwiftUI already knows the panel is closed: it can be hidden at once,
@@ -291,7 +293,7 @@ enum MenuBarPanel {
     }
 
     /// The button of the menu bar icon (the app has a single icon there).
-    private static func statusBarButton(excluding panel: NSWindow) -> NSStatusBarButton? {
+    static func statusBarButton(excluding panel: NSWindow? = nil) -> NSStatusBarButton? {
         for candidate in NSApp.windows where candidate !== panel {
             if let button = find(in: candidate.contentView) { return button }
         }
@@ -305,6 +307,15 @@ enum MenuBarPanel {
             if let button = find(in: subview) { return button }
         }
         return nil
+    }
+}
+
+/// The hint over the menu bar icon, set on its button: MenuBarExtra has no API for it. While texts wait for the user
+/// to come back to their field, it says what, where and until when; otherwise there is none.
+@MainActor
+enum MenuBarTooltip {
+    static func set(_ text: String?) {
+        MenuBarPanel.statusBarButton()?.toolTip = text
     }
 }
 

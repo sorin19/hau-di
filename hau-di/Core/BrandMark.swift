@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// The cx.ro logo data (shape only, no text), in cx-ro-logo.svg units: centered on the origin, y pointing down.
+/// The cx.ro logo data (shape only, no text), in the units of the original drawing: centered on the origin, y pointing down.
 /// The rest of the code (stripes, outline, drawing) uses it through `LogoGeometry`.
 public enum BrandMark {
     /// The wall of a loop: an ellipse sector (rx, ry) between the arms that end at (tipX, tipY).

@@ -3,9 +3,6 @@ import OSLog
 
 enum AppInfo {
     static let bundleID = Bundle.main.bundleIdentifier ?? "ro.cx.app.hau-di"
-    /// IDs used by older versions (before the Haudi → hau-di rename, 2026-11-23);
-    /// the settings and the API key are moved from them automatically.
-    static let legacyBundleIDs = ["ro.cx.app.haudi", "ro.haudi.app"]
     /// The author and the company, shown in Settings → General → About.
     static let author = "Sorin Buturugeanu"
     static let company = "CEXA DIGITAL SRL"
@@ -31,16 +28,10 @@ enum AppInfo {
 
 enum AppPaths {
     /// ~/Library/Application Support/hau-di (not ~/Documents, to avoid the TCC prompt).
-    /// On first use after the rename, the old "Haudi" folder (models, history) is moved here: on the same disk
-    /// it is only a rename, so it is instant, and the models are not downloaded a second time.
     static let applicationSupport: URL = {
         let fileManager = FileManager.default
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let url = base.appendingPathComponent("hau-di", isDirectory: true)
-        let legacy = base.appendingPathComponent("Haudi", isDirectory: true)
-        if !fileManager.fileExists(atPath: url.path), fileManager.fileExists(atPath: legacy.path) {
-            try? fileManager.moveItem(at: legacy, to: url)
-        }
         try? fileManager.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
@@ -60,11 +51,6 @@ enum AppPaths {
     /// The list of Claude models from the API (cached) + the parameters each model rejected.
     static var modelsFile: URL {
         applicationSupport.appendingPathComponent("claude-models.json")
-    }
-
-    /// The old format (the last 200 entries, a single JSON array); migrated automatically.
-    static var legacyHistoryFile: URL {
-        applicationSupport.appendingPathComponent("history.json")
     }
 }
 

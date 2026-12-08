@@ -123,14 +123,12 @@ public struct PriceList: Codable, Equatable, Sendable {
     public var updated: String?
     /// When price.json was last saved on the server ("2026-11-24 10:15:00"); the server adds it.
     public var modified: String?
-    public var source: String?
     public var models: [Entry]
 
-    public init(format: Int = 1, updated: String? = nil, modified: String? = nil, source: String? = nil, models: [Entry]) {
+    public init(format: Int = 1, updated: String? = nil, modified: String? = nil, models: [Entry]) {
         self.format = format
         self.updated = updated
         self.modified = modified
-        self.source = source
         self.models = models
     }
 

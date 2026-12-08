@@ -43,11 +43,8 @@ final class AudioSplitterTests: XCTestCase {
     }
 
     func testTokenBudgetAndPieceLength() {
-        XCTAssertEqual(AudioSplitter.textTokens(promptTokens: 0), 219)
-        XCTAssertEqual(AudioSplitter.textTokens(promptTokens: 111), 107, "a full dictionary leaves 107 tokens for the text")
-        XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 107), 107.0 / 6, accuracy: 0.001)
-        XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 219), 28, "never longer than one window")
-        XCTAssertEqual(AudioSplitter.maxPieceSeconds(textTokens: 20), 10)
+        XCTAssertEqual(AudioSplitter.textTokens, 219, "223 tokens, minus the 4 special ones")
+        XCTAssertLessThan(AudioSplitter.longestPiece, 30, "never longer than one window")
     }
 
     func testPieceCountLeavesRoomForEachCut() {

@@ -27,11 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// vs. the one in /Applications), otherwise both would listen for the key combination and insert the text twice.
     private func terminateOtherInstances() {
         let current = NSRunningApplication.current.processIdentifier
-        for bundleID in [AppInfo.bundleID] + AppInfo.legacyBundleIDs {
-            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            where app.processIdentifier != current {
-                app.terminate()
-            }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.bundleID)
+        where app.processIdentifier != current {
+            app.terminate()
         }
     }
 
@@ -100,11 +98,11 @@ final class AppServices {
         permissions = PermissionsManager()
         apiKeys = APIKeyStore()
         // The whole history is kept; older dictations are deleted from History ("Delete older than…").
-        history = HistoryModel(store: HistoryStore(fileURL: AppPaths.historyFile,
-                                                   legacyFileURL: AppPaths.legacyHistoryFile))
+        history = HistoryModel(store: HistoryStore(fileURL: AppPaths.historyFile))
         transcription = TranscriptionService()
         overlay = OverlayController()
-        hotkeyMonitor = HotkeyMonitor(hotkey: settings.hotkey, handsFreeEnabled: settings.handsFreeEnabled)
+        hotkeyMonitor = HotkeyMonitor(hotkey: settings.hotkey, handsFreeEnabled: settings.handsFreeEnabled,
+                                      lockKeyCode: settings.lockKey.keyCode)
         hotkeyUI = HotkeyUIModel()
         navigation = SettingsNavigation()
         models = ModelCatalogStore(fileURL: AppPaths.modelsFile, pricesURL: AppInfo.pricingURL,
@@ -118,19 +116,20 @@ final class AppServices {
     }
 
     var transcriptionConfiguration: TranscriptionService.Configuration {
-        .init(whisperModel: settings.whisperModel, language: settings.language)
+        .init(whisperModel: settings.whisperModel)
     }
 
     func start() {
         guard !started else { return }
         started = true
-        LegacyMigration.removeLegacyCaches()
 
         wireHotkeyMonitor()
         observeChanges()
         controller.onNeedsPermissions = { [weak self] in
             self?.windows.showSettings(tab: .welcome)
         }
+        MenuBarContextMenu.install(waitingCount: { [weak self] in self?.controller.waitingTexts.count ?? 0 },
+                                   discard: { [weak self] in self?.controller.discardWaitingTexts() })
 
         overlay.isEnabled = settings.showOverlay
         overlay.atTop = settings.overlayPosition == .top
@@ -216,19 +215,18 @@ final class AppServices {
 
     private func observeChanges() {
         settings.$hotkey
-            .combineLatest(settings.$handsFreeEnabled)
+            .combineLatest(settings.$handsFreeEnabled, settings.$lockKey)
             .dropFirst()
-            .sink { [weak self] hotkey, handsFree in
-                self?.hotkeyMonitor.update(hotkey: hotkey, handsFreeEnabled: handsFree)
+            .sink { [weak self] hotkey, handsFree, lockKey in
+                self?.hotkeyMonitor.update(hotkey: hotkey, handsFreeEnabled: handsFree, lockKeyCode: lockKey.keyCode)
             }
             .store(in: &cancellables)
 
         settings.$whisperModel
-            .combineLatest(settings.$language)
             .dropFirst()
             .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
-            .sink { [weak self] whisperModel, language in
-                self?.transcription.configure(.init(whisperModel: whisperModel, language: language))
+            .sink { [weak self] whisperModel in
+                self?.transcription.configure(.init(whisperModel: whisperModel))
             }
             .store(in: &cancellables)
 

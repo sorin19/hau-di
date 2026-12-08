@@ -28,8 +28,8 @@ final class HotkeyMonitor: @unchecked Sendable {
     /// so that pasting a text doesn't cancel a new dictation started in the meantime.
     static let syntheticEventMarker: Int64 = 0x4841_5544 // "HAUD"
 
-    init(hotkey: Hotkey, handsFreeEnabled: Bool) {
-        machine = HotkeyStateMachine(hotkey: hotkey, handsFreeEnabled: handsFreeEnabled)
+    init(hotkey: Hotkey, handsFreeEnabled: Bool, lockKeyCode: UInt16?) {
+        machine = HotkeyStateMachine(hotkey: hotkey, handsFreeEnabled: handsFreeEnabled, lockKeyCode: lockKeyCode)
     }
 
     deinit {
@@ -38,9 +38,9 @@ final class HotkeyMonitor: @unchecked Sendable {
 
     // MARK: - Configuration (thread-safe)
 
-    func update(hotkey: Hotkey, handsFreeEnabled: Bool) {
+    func update(hotkey: Hotkey, handsFreeEnabled: Bool, lockKeyCode: UInt16?) {
         lock.lock()
-        machine.updateConfiguration(hotkey: hotkey, handsFreeEnabled: handsFreeEnabled)
+        machine.updateConfiguration(hotkey: hotkey, handsFreeEnabled: handsFreeEnabled, lockKeyCode: lockKeyCode)
         lock.unlock()
     }
 
@@ -181,11 +181,16 @@ final class HotkeyMonitor: @unchecked Sendable {
             let now = ProcessInfo.processInfo.systemUptime
 
             let isEscape = keyCode == Self.escapeKeyCode
+            let code = UInt16(truncatingIfNeeded: keyCode)
             lock.lock()
             let capturing = capture != nil
             if capturing && isEscape { capture = nil }
             let escapeActive = swallowEscape && isEscape
-            let events = (capturing || isRepeat) ? [] : machine.keyDown(at: now)
+            let events = (capturing || isRepeat) ? [] : machine.keyDown(at: now, keyCode: code)
+            // The lock key switches to hands-free: it must not also type in the app (a space), nor its repeats while
+            // it is still held together with the combination.
+            let lockKey = events.contains(.lockedHandsFree)
+                || (isRepeat && machine.state == .handsFreeHeld && machine.lockKeyCode == code)
             lock.unlock()
 
             if capturing && isEscape {
@@ -195,7 +200,7 @@ final class HotkeyMonitor: @unchecked Sendable {
             if escapeActive && !isRepeat {
                 DispatchQueue.main.async { [weak self] in self?.onEscape?() }
             }
-            let swallow = escapeActive && !isListenOnly
+            let swallow = (escapeActive || lockKey) && !isListenOnly
             if !events.isEmpty {
                 DispatchQueue.main.async { [weak self] in
                     for item in events { self?.onEvent?(item) }

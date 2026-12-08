@@ -9,12 +9,14 @@ final class AppSettings: ObservableObject {
     private enum Key {
         static let hotkey = "hotkey"
         static let handsFree = "handsFreeEnabled"
+        static let lockKey = "lockKey"
         static let whisperModel = "whisperModel"
         static let language = "language"
-        static let whisperDictionaryHint = "whisperDictionaryHint"
         static let microphoneUID = "microphoneUID"
         static let insertionMethod = "insertionMethod"
         static let restoreClipboard = "restoreClipboard"
+        static let insertionWhenAway = "insertionWhenAway"
+        static let waitingWindowPictures = "waitingWindowPictures"
         static let smartSpacing = "smartSpacing"
         static let playSounds = "playSounds"
         static let showOverlay = "showOverlay"
@@ -27,7 +29,6 @@ final class AppSettings: ObservableObject {
         static let longDictationThreshold = "longDictationThreshold"
         static let shortCorrectionTimeout = "correctionTimeoutShort"
         static let longCorrectionTimeout = "correctionTimeoutLong"
-        static let correctionTimeoutsV2 = "correctionTimeoutsV2"
         static let monthlyBudgetEnabled = "monthlyBudgetEnabled"
         static let monthlyBudgetUSD = "monthlyBudgetUSD"
         static let sendAppContext = "sendAppContext"
@@ -42,25 +43,32 @@ final class AppSettings: ObservableObject {
         static let historyEnabled = "historyEnabled"
         static let typingSpeed = "typingSpeedCPM"
         static let onboardingDone = "onboardingDone"
-        /// Retired settings: the Parakeet engine (removed) and the single timeout (replaced by short / long).
-        static let retired = ["engine", "parakeetModel", "correctionTimeout", "effortResetToLowV1"]
     }
 
     // Key combination
     @Published var hotkey: Hotkey { didSet { saveCodable(hotkey, Key.hotkey) } }
     @Published var handsFreeEnabled: Bool { didSet { defaults.set(handsFreeEnabled, forKey: Key.handsFree) } }
+    /// Pressed while holding the combination: the recording goes on hands-free.
+    @Published var lockKey: LockKey { didSet { defaults.set(lockKey.rawValue, forKey: Key.lockKey) } }
 
     // Transcription
     @Published var whisperModel: String { didSet { defaults.set(whisperModel, forKey: Key.whisperModel) } }
     @Published var language: DictationLanguage { didSet { defaults.set(language.rawValue, forKey: Key.language) } }
     /// "+ English": dictation mixes in English words (Romglish, Hunglish); Claude writes them correctly, in English.
     @Published var mixesEnglish: Bool { didSet { defaults.set(mixesEnglish, forKey: Key.mixesEnglish) } }
-    @Published var whisperDictionaryHint: Bool { didSet { defaults.set(whisperDictionaryHint, forKey: Key.whisperDictionaryHint) } }
     @Published var microphoneUID: String? { didSet { defaults.set(microphoneUID, forKey: Key.microphoneUID) } }
 
     // Insertion and feedback
     @Published var insertionMethod: InsertionMethod { didSet { defaults.set(insertionMethod.rawValue, forKey: Key.insertionMethod) } }
     @Published var restoreClipboard: Bool { didSet { defaults.set(restoreClipboard, forKey: Key.restoreClipboard) } }
+    @Published var insertionWhenAway: AwayInsertion {
+        didSet { defaults.set(insertionWhenAway.rawValue, forKey: Key.insertionWhenAway) }
+    }
+    /// A picture of the window where each dictation starts, shown over the menu bar icon while its text waits.
+    /// Off by default: it needs the Screen Recording permission.
+    @Published var waitingWindowPictures: Bool {
+        didSet { defaults.set(waitingWindowPictures, forKey: Key.waitingWindowPictures) }
+    }
     @Published var smartSpacing: Bool { didSet { defaults.set(smartSpacing, forKey: Key.smartSpacing) } }
     @Published var playSounds: Bool { didSet { defaults.set(playSounds, forKey: Key.playSounds) } }
     @Published var showOverlay: Bool { didSet { defaults.set(showOverlay, forKey: Key.showOverlay) } }
@@ -74,7 +82,6 @@ final class AppSettings: ObservableObject {
     // AI correction (Claude)
     @Published var correctionEnabled: Bool { didSet { defaults.set(correctionEnabled, forKey: Key.correctionEnabled) } }
     /// ID of the model chosen from the API list ("claude-opus-5-5") or "latest:<family>" (the newest in the family).
-    /// Values saved by old versions (the fixed enum) were already IDs, so they stay valid.
     @Published var claudeModel: String { didSet { defaults.set(claudeModel, forKey: Key.claudeModel) } }
     @Published var correctionLevel: CorrectionLevel { didSet { defaults.set(correctionLevel.rawValue, forKey: Key.correctionLevel) } }
     /// The desired effort; if the model doesn't have that level, the nearest lower one is sent (ModelCatalog.effort).
@@ -110,7 +117,6 @@ final class AppSettings: ObservableObject {
     @Published var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: Key.onboardingDone) } }
 
     init(defaults: UserDefaults = .standard) {
-        LegacyMigration.migrateDefaults(into: defaults)
         self.defaults = defaults
         func bool(_ key: String, _ fallback: Bool) -> Bool {
             defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
@@ -123,30 +129,27 @@ final class AppSettings: ObservableObject {
             let value = defaults.double(forKey: key)
             return value > 0 ? value : fallback
         }
-        Key.retired.forEach { defaults.removeObject(forKey: $0) }
 
         hotkey = codable(Hotkey.self, Key.hotkey) ?? .fn
         handsFreeEnabled = bool(Key.handsFree, true)
+        lockKey = LockKey(rawValue: defaults.string(forKey: Key.lockKey) ?? "") ?? .space
 
         whisperModel = defaults.string(forKey: Key.whisperModel) ?? WhisperModelOption.defaultID
-        // Old versions also had "ro+en" / "auto": they become Romanian + "+ English", saved once in the new form.
-        let storedLanguage = DictationLanguage.fromStored(defaults.string(forKey: Key.language))
-        let storedMixesEnglish = bool(Key.mixesEnglish, storedLanguage.mixesEnglish)
-        language = storedLanguage.language
-        mixesEnglish = storedMixesEnglish
-        defaults.set(storedLanguage.language.rawValue, forKey: Key.language)
-        defaults.set(storedMixesEnglish, forKey: Key.mixesEnglish)
-        whisperDictionaryHint = bool(Key.whisperDictionaryHint, true)
+        language = DictationLanguage(rawValue: defaults.string(forKey: Key.language) ?? "") ?? .romanian
+        mixesEnglish = bool(Key.mixesEnglish, true)
         microphoneUID = defaults.string(forKey: Key.microphoneUID)
 
         insertionMethod = InsertionMethod(rawValue: defaults.string(forKey: Key.insertionMethod) ?? "") ?? .paste
         restoreClipboard = bool(Key.restoreClipboard, true)
+        insertionWhenAway = AwayInsertion(rawValue: defaults.string(forKey: Key.insertionWhenAway) ?? "")
+            ?? .waitForReturn
+        waitingWindowPictures = bool(Key.waitingWindowPictures, false)
         smartSpacing = bool(Key.smartSpacing, true)
         playSounds = bool(Key.playSounds, true)
         showOverlay = bool(Key.showOverlay, true)
         overlayPosition = OverlayPosition(rawValue: defaults.string(forKey: Key.overlayPosition) ?? "") ?? .bottom
 
-        if let saved = defaults.string(forKey: Key.installID), UUIDv7.isValid(saved) {
+        if let saved = defaults.string(forKey: Key.installID), !saved.isEmpty {
             installID = saved
         } else {
             let newID = UUIDv7.make().uuidString.lowercased()
@@ -157,28 +160,14 @@ final class AppSettings: ObservableObject {
         correctionEnabled = bool(Key.correctionEnabled, true)
         claudeModel = defaults.string(forKey: Key.claudeModel).flatMap { $0.isEmpty ? nil : $0 } ?? ClaudeModels.defaultModelID
         correctionLevel = CorrectionLevel(rawValue: defaults.string(forKey: Key.correctionLevel) ?? "") ?? .standard
-        // Default Medium (the test on real dictations from 24.11.2026: Opus 5.5 on Medium makes ~3 times fewer serious
-        // errors than on Low). Whatever the user has already chosen stays untouched.
+        // Default Medium: the best balance of quality, time and cost (Low makes clearly more serious errors).
+        // Whatever the user has already chosen stays untouched.
         effort = EffortLevel(rawValue: defaults.string(forKey: Key.effort) ?? "") ?? .medium
         fastMode = bool(Key.fastMode, false)
         let timeouts = CorrectionTimeouts.defaults
         longDictationThreshold = seconds(Key.longDictationThreshold, timeouts.longDictationThreshold)
-        var shortTimeout = seconds(Key.shortCorrectionTimeout, timeouts.short)
-        var longTimeout = seconds(Key.longCorrectionTimeout, timeouts.long)
-        if !defaults.bool(forKey: Key.correctionTimeoutsV2) {
-            // Saved old defaults (2 s and 15 s) move to the new ones, only once; other chosen values stay.
-            if shortTimeout == 2 {
-                shortTimeout = timeouts.short
-                defaults.set(shortTimeout, forKey: Key.shortCorrectionTimeout)
-            }
-            if longTimeout == 15 {
-                longTimeout = timeouts.long
-                defaults.set(longTimeout, forKey: Key.longCorrectionTimeout)
-            }
-            defaults.set(true, forKey: Key.correctionTimeoutsV2)
-        }
-        shortCorrectionTimeout = shortTimeout
-        longCorrectionTimeout = longTimeout
+        shortCorrectionTimeout = seconds(Key.shortCorrectionTimeout, timeouts.short)
+        longCorrectionTimeout = seconds(Key.longCorrectionTimeout, timeouts.long)
         monthlyBudgetEnabled = bool(Key.monthlyBudgetEnabled, true)
         monthlyBudgetUSD = seconds(Key.monthlyBudgetUSD, 20)
         sendAppContext = bool(Key.sendAppContext, true)
@@ -228,12 +217,6 @@ final class AppSettings: ObservableObject {
         return ClaudeOptions(model: id, effort: ModelCatalog.effort(effort, for: info), fastMode: fastMode,
                              rejectedFeatures: models.rejectedFeatures(for: id), maxOutputTokens: info?.maxOutputTokens,
                              prices: models.prices, timeout: correctionTimeouts.timeout(forAudio: audioDuration))
-    }
-
-    /// The dictionary terms sent to Whisper as a prompt (if enabled).
-    var whisperVocabulary: [String] {
-        guard whisperDictionaryHint else { return [] }
-        return dictionary.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     var currentEngineTitle: String {

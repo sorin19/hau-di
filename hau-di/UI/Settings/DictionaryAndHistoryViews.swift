@@ -7,12 +7,9 @@ struct DictionarySettingsView: View {
     let services: AppServices
     @ObservedObject private var settings: AppSettings
     @ObservedObject private var history: HistoryModel
-    @ObservedObject private var transcription: TranscriptionService
     @State private var newTerm = ""
     @State private var trigger = ""
     @State private var expansion = ""
-    /// How many terms (from the start of the list) reach Whisper; nil while the model is not loaded.
-    @State private var whisperReach: Int?
     /// The term another term is being dragged over right now (the dragged one lands in front of it).
     @State private var dropTarget: String?
     @State private var suggestions: [DictionarySuggestion] = []
@@ -24,13 +21,12 @@ struct DictionarySettingsView: View {
         self.services = services
         _settings = ObservedObject(wrappedValue: services.settings)
         _history = ObservedObject(wrappedValue: services.history)
-        _transcription = ObservedObject(wrappedValue: services.transcription)
     }
 
     var body: some View {
         Form {
             Section("Personal dictionary") {
-                Text("Names, technical terms, brands. Claude gets all of them and writes them exactly like this; the first ones (as many as fit in the ~110-token hint) also go to Whisper. New terms go at the start.")
+                Text("Names, technical terms, brands. Claude gets all of them and writes them exactly like this. New terms go at the start.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -48,9 +44,8 @@ struct DictionarySettingsView: View {
                     Text("No terms yet.").foregroundStyle(.secondary)
                 } else {
                     ChipFlowLayout(spacing: 6, lineSpacing: 6) {
-                        ForEach(Array(settings.dictionary.enumerated()), id: \.element) { index, term in
-                            DictionaryChip(term: term, reachesWhisper: reachesWhisper(index),
-                                           isDropTarget: dropTarget == term) {
+                        ForEach(settings.dictionary, id: \.self) { term in
+                            DictionaryChip(term: term, isDropTarget: dropTarget == term) {
                                 remove(term)
                             }
                             .draggable(term)
@@ -71,7 +66,7 @@ struct DictionarySettingsView: View {
                             }
                         }
                     }
-                    Text(reachText)
+                    Text("Drag a term to move it; right-click for more.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -79,7 +74,7 @@ struct DictionarySettingsView: View {
             }
 
             Section("Suggestions from your dictations") {
-                Text("Words Whisper misheard and Claude corrected, most frequent first. Once they're in the Dictionary, Whisper gets them right on its own. + adds a word at the start, the pencil lets you edit it right there first (Enter adds it), × hides it.")
+                Text("Words Whisper misheard and Claude corrected, most frequent first. Once they're in the Dictionary, Claude always writes them that way. + adds a word at the start, the pencil lets you edit it right there first (Enter adds it), × hides it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,9 +146,6 @@ struct DictionarySettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task(id: ReachKey(terms: settings.whisperVocabulary, ready: transcription.isReady)) {
-            whisperReach = await transcription.vocabularyReach(settings.whisperVocabulary)
-        }
         .task(id: history.entries.count) {
             await refreshSuggestions()
         }
@@ -161,33 +153,7 @@ struct DictionarySettingsView: View {
 
     // MARK: - Terms
 
-    private struct ReachKey: Equatable {
-        var terms: [String]
-        var ready: Bool
-    }
-
-    /// true/false = reaches Whisper or not; nil = not known yet (the model is not loaded).
-    private func reachesWhisper(_ index: Int) -> Bool? {
-        guard settings.whisperDictionaryHint else { return false }
-        return whisperReach.map { index < $0 }
-    }
-
-    private var reachText: String {
-        let count = settings.dictionary.count
-        let tip = "Drag a term to move it; right-click for more."
-        guard settings.whisperDictionaryHint else {
-            return "Whisper doesn't get the dictionary (the option is off in Transcription); Claude gets all of it. " + tip
-        }
-        guard let reach = whisperReach else {
-            return "How many terms also go to Whisper shows once the model is loaded. " + tip
-        }
-        if reach >= count {
-            return "Whisper also gets \(count == 1 ? "the term" : "all \(count) terms") (marked in blue). " + tip
-        }
-        return "Whisper also gets the first \(reach) of \(count) terms (marked in blue); Claude gets all of them. " + tip
-    }
-
-    /// New terms go at the start, in the order typed: that way they reach Whisper (which only sees the first ones).
+    /// New terms go at the start, in the order typed.
     private func addTerm() {
         var seen = Set(settings.dictionary)
         var added: [String] = []
@@ -234,28 +200,18 @@ struct DictionarySettingsView: View {
 
     // MARK: - Suggestions
 
-    /// The suggestions to show: those not in the dictionary, plus those that are but do not reach Whisper.
+    /// The suggestions to show: those not in the dictionary yet and not hidden.
     private var visibleSuggestions: [VisibleSuggestion] {
-        let keys = settings.dictionary.map { DictionarySuggestions.key($0) }
+        let keys = Set(settings.dictionary.map { DictionarySuggestions.key($0) })
         let ignored = Set(settings.ignoredSuggestions)
-        return suggestions.compactMap { suggestion -> VisibleSuggestion? in
-            guard !ignored.contains(suggestion.key) else { return nil }
-            guard let position = keys.firstIndex(of: suggestion.key) else {
-                return VisibleSuggestion(suggestion: suggestion, position: nil)
-            }
-            guard settings.whisperDictionaryHint, let reach = whisperReach, position >= reach else { return nil }
-            return VisibleSuggestion(suggestion: suggestion, position: position)
-        }
+        return suggestions
+            .filter { !ignored.contains($0.key) && !keys.contains($0.key) }
+            .map { VisibleSuggestion(suggestion: $0) }
     }
 
-    /// The proposed or edited term goes at the start of the dictionary. A term already there (but not reaching
-    /// Whisper) moves to the start. If it was edited, the original suggestion is hidden: it is resolved.
+    /// The proposed or edited term goes at the start of the dictionary. If it was edited, the original suggestion
+    /// is hidden: it is resolved.
     private func addSuggestion(_ item: VisibleSuggestion, term: String) {
-        if item.position != nil,
-           let existing = settings.dictionary.first(where: { DictionarySuggestions.key($0) == item.suggestion.key }) {
-            move(existing, toStart: true)
-            return
-        }
         var list = settings.dictionary.filter { $0 != term }
         list.insert(term, at: 0)
         settings.dictionary = list
@@ -284,27 +240,19 @@ struct DictionarySettingsView: View {
 
 private struct VisibleSuggestion: Identifiable {
     let suggestion: DictionarySuggestion
-    /// The position in the dictionary, if the term is already there (but does not reach Whisper).
-    let position: Int?
     var id: String { suggestion.id }
 }
 
 /// A dictionary term, as a tag: background on hover (so you see what you are deleting), × inside.
-/// Blue = also reaches Whisper. The line on the left shows where a term dragged over it will go.
+/// The line on the left shows where a term dragged over it will go.
 private struct DictionaryChip: View {
     let term: String
-    let reachesWhisper: Bool?
     let isDropTarget: Bool
     let onDelete: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 3) {
-            if reachesWhisper == true {
-                Image(systemName: "waveform")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
             Text(term)
                 .font(.callout)
             ChipDeleteButton(term: term, action: onDelete)
@@ -326,21 +274,10 @@ private struct DictionaryChip: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .help(helpText)
-    }
-
-    private var helpText: String {
-        switch reachesWhisper {
-        case true?: return "Goes to Claude and Whisper"
-        case false?: return "Goes to Claude only"
-        case nil: return "Goes to Claude; whether it also goes to Whisper shows once the model is loaded"
-        }
     }
 
     private var fill: Color {
-        let whisper = reachesWhisper == true
-        if hovering { return whisper ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.14) }
-        return whisper ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06)
+        hovering ? Color.primary.opacity(0.14) : Color.primary.opacity(0.06)
     }
 }
 
@@ -405,11 +342,6 @@ private struct SuggestionRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                if let position = item.position {
-                    Text("In the Dictionary at position \(position + 1), but it doesn't go to Whisper.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
             }
             Spacer(minLength: 8)
             if editing {
@@ -417,23 +349,17 @@ private struct SuggestionRow: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel") { editing = false }
             } else {
-                if item.position == nil {
-                    Button {
-                        draft = item.suggestion.term
-                        editing = true
-                    } label: {
-                        Image(systemName: "pencil")
-                    }
-                    .buttonStyle(HoverIconButtonStyle())
-                    .help("Edit it before adding it")
-                    Button { onAdd(item.suggestion.term) } label: { Image(systemName: "plus") }
-                        .buttonStyle(HoverIconButtonStyle())
-                        .help("Add “\(item.suggestion.term)” to the start of the Dictionary")
-                } else {
-                    Button { onAdd(item.suggestion.term) } label: { Image(systemName: "arrow.up.to.line") }
-                        .buttonStyle(HoverIconButtonStyle())
-                        .help("Move it to the start of the Dictionary so it goes to Whisper")
+                Button {
+                    draft = item.suggestion.term
+                    editing = true
+                } label: {
+                    Image(systemName: "pencil")
                 }
+                .buttonStyle(HoverIconButtonStyle())
+                .help("Edit it before adding it")
+                Button { onAdd(item.suggestion.term) } label: { Image(systemName: "plus") }
+                    .buttonStyle(HoverIconButtonStyle())
+                    .help("Add “\(item.suggestion.term)” to the start of the Dictionary")
                 Button(action: onIgnore) { Image(systemName: "xmark") }
                     .buttonStyle(HoverIconButtonStyle())
                     .help("Hide suggestion")
@@ -696,13 +622,8 @@ struct HistoryView: View {
     private func export(_ entries: [HistoryEntry]) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd"
-        // Named after the app (if one is chosen) and the first and last exported dictation.
-        let first = entries.map(\.date).min() ?? Date()
-        let last = entries.map(\.date).max() ?? Date()
-        let app = history.filter.app.map { "-" + $0.replacingOccurrences(of: "/", with: "-") } ?? ""
-        panel.nameFieldStringValue = "hau-di-history\(app)-\(stamp.string(from: first))_\(stamp.string(from: last)).csv"
+        // Named after the app (if one is chosen) and the first and last exported dictation, the last to the second.
+        panel.nameFieldStringValue = HistoryCSV.fileName(dates: entries.map(\.date), app: history.filter.app)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             // UTF-8 BOM: so that Excel recognizes the diacritics correctly.
@@ -986,7 +907,7 @@ private struct PeriodPicker: View {
         }
     }
 
-    /// "All time: 20 Nov – 3 Dec 2026", from the day of the first dictation to today.
+    /// "All time: 2 Mar – 14 Apr 2025", from the day of the first dictation to today.
     private var allTimeText: String {
         guard let firstDictation else { return "All time: no dictations yet" }
         return "All time: " + HistoryPeriod.days(first: firstDictation, last: now).title(calendar: calendar)

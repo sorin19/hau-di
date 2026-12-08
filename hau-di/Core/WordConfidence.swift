@@ -29,6 +29,13 @@ public struct SpeechTranscript: Sendable {
         self.text = text
         self.words = words
     }
+
+    /// The parts of one dictation transcribed on their own (the pieces cut while it was being recorded, then the
+    /// rest), as one transcript: the texts joined with a space, the words in order.
+    public static func joined(_ parts: [SpeechTranscript]) -> SpeechTranscript {
+        let texts = parts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return SpeechTranscript(text: texts.joined(separator: " "), words: WordConfidence.joined(parts.map(\.words)))
+    }
 }
 
 /// The text of a Whisper token (or of several, when a UTF-8 character such as "ș" is split between them),
@@ -46,14 +53,12 @@ public struct TokenPiece: Equatable, Sendable {
 /// Whisper's per-word confidence, computed from the token probabilities (they come with every transcription,
 /// so there is no word-timestamps step and no added delay).
 public enum WordConfidence {
-    /// Below this threshold, a word is "unsure" and gets marked.
+    /// Below this threshold, a word is "unsure" (red in Transcription → Last dictation).
     public static let threshold = 0.5
-    public static let openMark = "\u{27E6}"  // ⟦
-    public static let closeMark = "\u{27E7}" // ⟧
 
-    /// Opening quotes and brackets: they stay in front of the marker.
+    /// Opening quotes and brackets: left out of the word's probability.
     static let leadingMarks: Set<Character> = ["(", "[", "{", "\u{201E}", "\u{201C}", "\u{00AB}", "\u{201A}", "\u{2018}", "\"", "'"]
-    /// Punctuation after the word: it stays after the marker. A leading dot (.htaccess, .env) is part of the word.
+    /// Punctuation after the word: left out of its probability. A leading dot (.htaccess, .env) is part of the word.
     static let trailingMarks: Set<Character> = [".", ",", ";", ":", "!", "?", "\u{2026}", ")", "]", "}",
                                                 "\u{201D}", "\u{00BB}", "\u{2019}", "\"", "'"]
 
@@ -104,57 +109,8 @@ public enum WordConfidence {
         return !trimmed.isEmpty && trimmed.allSatisfy(marks.contains)
     }
 
-    /// The text with the words below the threshold between ⟦ and ⟧. Adjacent unsure words share one marker,
-    /// and the punctuation at the ends stays outside it: "am modificat ⟦hashtag accesul⟧."
-    public static func marked(_ words: [TranscribedWord], threshold: Double = threshold) -> String {
-        var result = ""
-        var run: [TranscribedWord] = []
-
-        func flush() {
-            guard !run.isEmpty else { return }
-            let text = run.map(\.text).joined()
-            run.removeAll()
-            let leading = String(text.prefix(while: \.isWhitespace))
-            let core = Array(text.trimmingCharacters(in: .whitespacesAndNewlines))
-            var start = 0
-            var end = core.count
-            while start < end, leadingMarks.contains(core[start]) { start += 1 }
-            while end > start, trailingMarks.contains(core[end - 1]) { end -= 1 }
-            guard start < end else {
-                result += text
-                return
-            }
-            result += leading + String(core[..<start]) + openMark + String(core[start..<end]) + closeMark
-                + String(core[end...])
-        }
-
-        for word in words {
-            if word.probability < threshold {
-                run.append(word)
-            } else {
-                flush()
-                result += word.text
-            }
-        }
-        flush()
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// The text without markers: a safety net in case the model leaves them in its response.
-    public static func stripMarkers(_ text: String) -> String {
-        text.replacingOccurrences(of: openMark, with: "").replacingOccurrences(of: closeMark, with: "")
-    }
-
     /// How many words are below the threshold.
     public static func unsureCount(_ words: [TranscribedWord], threshold: Double = threshold) -> Int {
         words.filter { $0.probability < threshold }.count
-    }
-
-    /// The words with their percentages, for the CSV: "Am:98 facut:95 diploi:31".
-    public static func summary(_ words: [TranscribedWord]) -> String {
-        words.map { word in
-            let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(text):\(Int((word.probability * 100).rounded()))"
-        }.joined(separator: " ")
     }
 }

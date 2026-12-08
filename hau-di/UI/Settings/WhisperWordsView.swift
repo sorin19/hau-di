@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What Whisper heard in the last dictation: each word with its probability (how confident the model was).
-/// For diagnostics only: the probabilities are not sent to Claude (the A/B test of 2026-11-24 showed no gain).
+/// For diagnostics only: the probabilities are not sent to Claude.
 struct WhisperWordsView: View {
     let entry: HistoryEntry?
 
