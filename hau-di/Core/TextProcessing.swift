@@ -61,22 +61,34 @@ public enum TranscriptCleaner {
     }
 }
 
-/// Joins the dictated text naturally onto what is already before the cursor.
+/// Joins the dictated text naturally with what is already around the cursor.
 public enum SmartSpacing {
     private static let noSpaceAfter: Set<Character> = ["(", "[", "{", "\"", "'", "„", "«", "“", "‘", "/", "@", "#", "-", "–", "—", "\n", "\t"]
 
-    public static func adjust(_ text: String, precedingText: String?) -> String {
-        guard let preceding = precedingText, let last = preceding.last, let first = text.first else {
-            return text
-        }
-        if last.isWhitespace || noSpaceAfter.contains(last) { return text }
-        if first.isWhitespace { return text }
-        // Attached punctuation gets no space before it (", ok" / ". Apoi").
-        if ",.;:!?…)]}".contains(first) { return text }
-        return " " + text
+    /// How a dictated text can end without a space before the next word.
+    private static let attachedEnds: Set<Character> = ["(", "[", "{", "„", "«", "/", "@", "#", "-", "–", "—"]
+
+    /// Adds the space missing in front of the text (after a word) and the one behind it (before a word, when the
+    /// dictation goes into the middle of a text).
+    public static func adjust(_ text: String, precedingText: String?, followingText: String?) -> String {
+        (needsSpaceInFront(text, after: precedingText) ? " " : "") + text
+            + (needsSpaceBehind(text, before: followingText) ? " " : "")
     }
 
-    /// A dictation inserted into a field: its text (with the space added before it, if any) and when.
+    private static func needsSpaceInFront(_ text: String, after preceding: String?) -> Bool {
+        guard let last = preceding?.last, let first = text.first else { return false }
+        if last.isWhitespace || noSpaceAfter.contains(last) { return false }
+        // Attached punctuation gets no space before it (", ok" / ". Apoi").
+        return !first.isWhitespace && !",.;:!?…)]}".contains(first)
+    }
+
+    private static func needsSpaceBehind(_ text: String, before following: String?) -> Bool {
+        guard let next = following?.first, let last = text.last else { return false }
+        if last.isWhitespace || attachedEnds.contains(last) { return false }
+        return next.isLetter || next.isNumber || "([{„«".contains(next)
+    }
+
+    /// A dictation inserted into a field: its text (with the spaces added around it, if any) and when.
     public struct Insertion: Sendable, Equatable {
         public var text: String
         public var at: Date

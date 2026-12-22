@@ -143,10 +143,15 @@ struct AISettingsView: View {
 
             Section("Context sent to Claude") {
                 Toggle("App name and window title (for tone and formatting)", isOn: $settings.sendAppContext)
-                Toggle("Text before the cursor (max. 400 characters, for continuity)", isOn: $settings.sendFieldText)
-                Text("Password fields are never read.")
+                Toggle("Text around the cursor (for continuity)", isOn: $settings.sendFieldText)
+                if settings.sendFieldText {
+                    WordsSlider(title: "Before the cursor", words: $settings.contextBefore, range: ContextLength.before)
+                    WordsSlider(title: "After the cursor", words: $settings.contextAfter, range: ContextLength.after)
+                }
+                Text("The text after the cursor helps when you dictate into the middle of a text. More words make each dictation cost a little more. Password fields are never read.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Custom instructions") {
@@ -370,4 +375,32 @@ struct AISettingsView: View {
             testingSample = false
         }
     }
+}
+
+/// How many words of the text around the cursor go to Claude: a slider with a tick at every step.
+private struct WordsSlider: View {
+    let title: String
+    @Binding var words: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 10) {
+                Slider(value: Binding(get: { Double(words) }, set: { words = Int($0.rounded()) }),
+                       in: Double(range.lowerBound)...Double(range.upperBound), step: Double(ContextLength.step)) {
+                    Text(title)
+                }
+                .labelsHidden()
+                .frame(maxWidth: 360)
+                .accessibilityValue(text(words))
+                SteadyWidth(alignment: .trailing) {
+                    Text(text(words)).monospacedDigit().foregroundStyle(.secondary)
+                } twin: {
+                    Text(text(ContextLength.before.upperBound)).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private func text(_ words: Int) -> String { words == 0 ? "None" : "\(words) words" }
 }

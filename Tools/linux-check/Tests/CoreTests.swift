@@ -202,15 +202,31 @@ final class TextProcessingTests: XCTestCase {
     }
 
     func testSmartSpacing() {
-        XCTAssertEqual(SmartSpacing.adjust("lume", precedingText: "Salut"), " lume")
-        XCTAssertEqual(SmartSpacing.adjust("lume", precedingText: "Salut "), "lume")
-        XCTAssertEqual(SmartSpacing.adjust(", ok", precedingText: "Da"), ", ok")
-        XCTAssertEqual(SmartSpacing.adjust("text", precedingText: nil), "text")
-        XCTAssertEqual(SmartSpacing.adjust("text", precedingText: "("), "text")
-        XCTAssertEqual(SmartSpacing.adjust("Apoi", precedingText: "Gata."), " Apoi")
-        XCTAssertEqual(SmartSpacing.adjust("rand", precedingText: "linie\n"), "rand")
-        XCTAssertEqual(SmartSpacing.adjust("Merge bine.", precedingText: "Am testat. 👍🏽"), " Merge bine.",
+        XCTAssertEqual(SmartSpacing.adjust("lume", precedingText: "Salut", followingText: nil), " lume")
+        XCTAssertEqual(SmartSpacing.adjust("lume", precedingText: "Salut ", followingText: nil), "lume")
+        XCTAssertEqual(SmartSpacing.adjust(", ok", precedingText: "Da", followingText: nil), ", ok")
+        XCTAssertEqual(SmartSpacing.adjust("text", precedingText: nil, followingText: nil), "text")
+        XCTAssertEqual(SmartSpacing.adjust("text", precedingText: "(", followingText: nil), "text")
+        XCTAssertEqual(SmartSpacing.adjust("Apoi", precedingText: "Gata.", followingText: nil), " Apoi")
+        XCTAssertEqual(SmartSpacing.adjust("rand", precedingText: "linie\n", followingText: nil), "rand")
+        XCTAssertEqual(SmartSpacing.adjust("Merge bine.", precedingText: "Am testat. 👍🏽", followingText: nil), " Merge bine.",
                        "after an emoji, even one with a skin tone")
+    }
+
+    func testSmartSpacingInTheMiddleOfAText() {
+        func between(_ before: String, _ text: String, _ after: String) -> String {
+            before + SmartSpacing.adjust(text, precedingText: before, followingText: after) + after
+        }
+        XCTAssertEqual(between("Cumpar ", "mere si", "pere."), "Cumpar mere si pere.")
+        XCTAssertEqual(between("Cumpar", "mere si", " pere."), "Cumpar mere si pere.")
+        XCTAssertEqual(between("Cumpar", "mere", ", apoi plec."), "Cumpar mere, apoi plec.")
+        XCTAssertEqual(between("", "Titlu", "\nText"), "Titlu\nText")
+        XCTAssertEqual(between("Vin ", "maine", "(poate)"), "Vin maine (poate)")
+        // What was dictated already ends where the next word can follow.
+        XCTAssertEqual(between("Vezi ", "sectiunea\n", "Final"), "Vezi sectiunea\nFinal")
+        XCTAssertEqual(between("Vezi ", "capitolul (", "doi)"), "Vezi capitolul (doi)")
+        XCTAssertEqual(between("A zis ", "\"da\"", "si a plecat."), "A zis \"da\" si a plecat.")
+        XCTAssertEqual(SmartSpacing.adjust("", precedingText: "a", followingText: "b"), "")
     }
 
     func testTextBeforeCursorAfterAQuickDictation() {
@@ -219,7 +235,7 @@ final class TextProcessingTests: XCTestCase {
         // This dictation started before the previous one was inserted: its text is added, so the space comes back.
         let read = SmartSpacing.textBeforeCursor(read: "", readAt: start, previous: previous)
         XCTAssertEqual(read, "Vin pe la cinci 🤷")
-        XCTAssertEqual(SmartSpacing.adjust("Am uitat cheile 🤦", precedingText: read), " Am uitat cheile 🤦")
+        XCTAssertEqual(SmartSpacing.adjust("Am uitat cheile 🤦", precedingText: read, followingText: nil), " Am uitat cheile 🤦")
         XCTAssertEqual(SmartSpacing.textBeforeCursor(read: "Salut, ", readAt: start, previous: previous),
                        "Salut, Vin pe la cinci 🤷")
         // Started after it: the field was read with that text in it already.
@@ -349,15 +365,18 @@ final class CorrectionTests: XCTestCase {
 
     func testUserMessage() {
         let context = CorrectionContext(appName: "Slack", bundleID: "com.tinyspeck.slackmacgap", windowTitle: "general",
-                                        textBeforeCursor: String(repeating: "a", count: 1000) + "END",
+                                        textBeforeCursor: "Ne vedem la", textAfterCursor: "langa gara.",
                                         date: Date(timeIntervalSince1970: 1_795_000_000))
         let message = CorrectionPrompt.userMessage(transcript: "salut ce faci", context: context)
         XCTAssertTrue(message.contains("Active app: Slack (com.tinyspeck.slackmacgap)"))
         XCTAssertTrue(message.contains("Window title: general"))
         XCTAssertFalse(message.contains("language"))
         XCTAssertTrue(message.contains("<transcript>\nsalut ce faci\n</transcript>"))
-        XCTAssertTrue(message.contains("aEND"))
-        XCTAssertFalse(message.contains(String(repeating: "a", count: 401)))
+        XCTAssertTrue(message.contains("right before the cursor:\n\"\"\"\nNe vedem la\n\"\"\"\n"))
+        XCTAssertTrue(message.contains("right after the cursor:\n\"\"\"\nlanga gara.\n\"\"\"\n</context>"))
+        // Nothing but spaces on a side: that side is left out.
+        let blank = CorrectionPrompt.userMessage(transcript: "x", context: CorrectionContext(textBeforeCursor: "\n ", textAfterCursor: ""))
+        XCTAssertFalse(blank.contains("the cursor"))
         XCTAssertTrue(message.hasPrefix("<context>\nDate: "))
         XCTAssertEqual(CorrectionPrompt.userMessage(transcript: "x", context: nil), "<transcript>\nx\n</transcript>")
     }

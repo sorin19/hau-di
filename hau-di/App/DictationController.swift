@@ -203,7 +203,11 @@ final class DictationController: ObservableObject {
 
         // The front app, window and field, captured when dictation starts (in the background: synchronous AX calls).
         // The text is inserted there, even if the user switches to another window in the meantime.
-        let includeField = settings.smartSpacing || (settings.correctionEnabled && settings.sendFieldText)
+        // Smart spacing looks at the characters right next to the cursor; Claude gets as many words as chosen.
+        let sendsText = settings.correctionEnabled && settings.sendFieldText
+        let nearest = settings.smartSpacing ? 1 : 0
+        let charactersBefore = max(nearest, sendsText ? ContextLength(words: settings.contextBefore).charactersToRead : 0)
+        let charactersAfter = max(nearest, sendsText ? ContextLength(words: settings.contextAfter).charactersToRead : 0)
         if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != AppInfo.bundleID {
             let pid = front.processIdentifier
             let name = front.localizedName
@@ -212,7 +216,8 @@ final class DictationController: ObservableObject {
             let wantsPicture = settings.waitingWindowPictures && settings.insertionWhenAway == .waitForReturn
             contextTask = Task.detached(priority: .userInitiated) {
                 var snapshot = FocusInspector.capture(pid: pid, appName: name, bundleID: bundle,
-                                                      includeTextBeforeCursor: includeField)
+                                                      charactersBefore: charactersBefore,
+                                                      charactersAfter: charactersAfter)
                 if wantsPicture {
                     snapshot.picture = await WindowCapture.picture(of: pid, field: snapshot.field?.element)
                 }
@@ -399,7 +404,10 @@ final class DictationController: ObservableObject {
                     appName: settings.sendAppContext ? snapshot?.appName : nil,
                     bundleID: settings.sendAppContext ? snapshot?.bundleID : nil,
                     windowTitle: settings.sendAppContext ? snapshot?.windowTitle : nil,
-                    textBeforeCursor: settings.sendFieldText ? snapshot?.textBeforeCursor : nil,
+                    textBeforeCursor: settings.sendFieldText
+                        ? snapshot?.textBeforeCursor.map(ContextLength(words: settings.contextBefore).last(of:)) : nil,
+                    textAfterCursor: settings.sendFieldText
+                        ? snapshot?.textAfterCursor.map(ContextLength(words: settings.contextAfter).first(of:)) : nil,
                     date: Date()
                 )
                 let options = settings.claudeOptions(audioDuration: audioDuration, models: models)
@@ -451,10 +459,11 @@ final class DictationController: ObservableObject {
             return
         }
 
-        // 3. Insertion into the active field. The space before the text belongs to the field, not to the dictation:
-        // the history and the clipboard get the text without it.
+        // 3. Insertion into the active field. The spaces around the text belong to the field, not to the dictation:
+        // the history and the clipboard get the text without them.
         let inserted = settings.smartSpacing
-            ? SmartSpacing.adjust(finalText, precedingText: snapshot?.textBeforeCursor) : finalText
+            ? SmartSpacing.adjust(finalText, precedingText: snapshot?.textBeforeCursor,
+                                  followingText: snapshot?.textAfterCursor) : finalText
         processing = .inserting
         var insertionFailed = false
         /// The app whose field the text waits for, when the user had left it (TextInserter).

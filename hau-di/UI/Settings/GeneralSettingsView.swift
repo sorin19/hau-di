@@ -124,7 +124,7 @@ struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle("Smart spacing (adds a space after existing text)", isOn: $settings.smartSpacing)
+                Toggle("Smart spacing (adds the missing space before and after the text)", isOn: $settings.smartSpacing)
                 // The letters depend on the dictation language; English has no diacritics, so the option disappears.
                 if let label = settings.language.diacriticsLabel {
                     Toggle(label, isOn: $settings.useDiacritics)

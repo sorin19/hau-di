@@ -432,7 +432,9 @@ struct FocusSnapshot: Sendable {
     var appName: String?
     var bundleID: String?
     var windowTitle: String?
+    /// The text on each side of the cursor (or of the selection the dictation replaces), as much as was asked for.
     var textBeforeCursor: String?
+    var textAfterCursor: String?
     var isSecureField = false
     /// The window and field where the dictation started: the text goes there, even if the user has moved the focus.
     var window: AXRef?
@@ -467,8 +469,10 @@ enum FocusInspector {
     private static let secureSubrole = "AXSecureTextField"
 
     /// Captures the app, the window and the active field (where the text will be inserted), the window title and,
-    /// optionally, the text before the cursor. Synchronous IPC calls - run off the main thread, with a short timeout.
-    static func capture(pid: pid_t, appName: String?, bundleID: String?, includeTextBeforeCursor: Bool) -> FocusSnapshot {
+    /// optionally, the text around the cursor (at most this many characters before and after it). Synchronous IPC
+    /// calls - run off the main thread, with a short timeout.
+    static func capture(pid: pid_t, appName: String?, bundleID: String?,
+                        charactersBefore: Int, charactersAfter: Int) -> FocusSnapshot {
         var snapshot = FocusSnapshot(pid: pid, appName: appName, bundleID: bundleID)
         guard AXIsProcessTrusted() else { return snapshot }
 
@@ -489,17 +493,19 @@ enum FocusInspector {
             return snapshot
         }
         snapshot.field = AXRef(element: field)
-        guard includeTextBeforeCursor, let text = attribute(field, value) as? String else { return snapshot }
-        let nsText = text as NSString
-        var cursor = nsText.length
+        guard charactersBefore > 0 || charactersAfter > 0, let text = attribute(field, value) as? String else {
+            return snapshot
+        }
+        // A field that doesn't say where the cursor is: at the end of its text.
+        var cursor = CFRange(location: (text as NSString).length, length: 0)
         if let rangeRef = attribute(field, selectedRange), CFGetTypeID(rangeRef) == AXValueGetTypeID() {
             var range = CFRange()
-            if AXValueGetValue(rangeRef as! AXValue, .cfRange, &range), range.location >= 0 {
-                cursor = min(range.location, nsText.length)
-            }
+            if AXValueGetValue(rangeRef as! AXValue, .cfRange, &range), range.location >= 0 { cursor = range }
         }
-        let start = max(0, cursor - 600)
-        snapshot.textBeforeCursor = nsText.substring(with: NSRange(location: start, length: cursor - start))
+        let around = CursorText.split(text, location: cursor.location, length: cursor.length,
+                                      before: charactersBefore, after: charactersAfter)
+        snapshot.textBeforeCursor = around.before
+        snapshot.textAfterCursor = around.after
         return snapshot
     }
 

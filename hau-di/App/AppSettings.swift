@@ -35,6 +35,8 @@ final class AppSettings: ObservableObject {
         static let installID = "installID"
         static let mixesEnglish = "languageMixesEnglish"
         static let sendFieldText = "sendFieldText"
+        static let contextBefore = "contextWordsBefore"
+        static let contextAfter = "contextWordsAfter"
         static let customInstructions = "customInstructions"
         static let useDiacritics = "useDiacritics"
         static let dictionary = "dictionary"
@@ -97,7 +99,10 @@ final class AppSettings: ObservableObject {
     @Published var monthlyBudgetEnabled: Bool { didSet { defaults.set(monthlyBudgetEnabled, forKey: Key.monthlyBudgetEnabled) } }
     @Published var monthlyBudgetUSD: Double { didSet { defaults.set(monthlyBudgetUSD, forKey: Key.monthlyBudgetUSD) } }
     @Published var sendAppContext: Bool { didSet { defaults.set(sendAppContext, forKey: Key.sendAppContext) } }
+    /// The text around the cursor goes to Claude: this many words before it and this many after it (ContextLength).
     @Published var sendFieldText: Bool { didSet { defaults.set(sendFieldText, forKey: Key.sendFieldText) } }
+    @Published var contextBefore: Int { didSet { defaults.set(contextBefore, forKey: Key.contextBefore) } }
+    @Published var contextAfter: Int { didSet { defaults.set(contextAfter, forKey: Key.contextAfter) } }
     @Published var customInstructions: String { didSet { defaults.set(customInstructions, forKey: Key.customInstructions) } }
     /// false = the text is inserted without diacritics (both with and without the Claude correction).
     @Published var useDiacritics: Bool { didSet { defaults.set(useDiacritics, forKey: Key.useDiacritics) } }
@@ -128,6 +133,10 @@ final class AppSettings: ObservableObject {
         func seconds(_ key: String, _ fallback: Double) -> Double {
             let value = defaults.double(forKey: key)
             return value > 0 ? value : fallback
+        }
+        func words(_ key: String, _ range: ClosedRange<Int>, _ fallback: Int) -> Int {
+            let value = defaults.object(forKey: key) as? Int ?? fallback
+            return min(max(value, range.lowerBound), range.upperBound)
         }
 
         hotkey = codable(Hotkey.self, Key.hotkey) ?? .fn
@@ -172,6 +181,8 @@ final class AppSettings: ObservableObject {
         monthlyBudgetUSD = seconds(Key.monthlyBudgetUSD, 20)
         sendAppContext = bool(Key.sendAppContext, true)
         sendFieldText = bool(Key.sendFieldText, false)
+        contextBefore = words(Key.contextBefore, ContextLength.before, 75)
+        contextAfter = words(Key.contextAfter, ContextLength.after, 0)
         customInstructions = defaults.string(forKey: Key.customInstructions) ?? ""
         useDiacritics = bool(Key.useDiacritics, true)
 
