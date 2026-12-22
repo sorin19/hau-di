@@ -10,6 +10,7 @@ public struct ClaudeOptions: Sendable, Equatable {
     public var fastMode: Bool
     /// Server-side fallback on refusal, if the model has it (price list, not rejected by the API).
     public var serverSideFallback: Bool
+    public var promptCache: PromptCache
     /// The model's output token cap (from /v1/models), if known.
     public var maxOutputTokens: Int?
     /// The prices used to compute the cost (the downloaded list or the copy bundled with the app).
@@ -18,13 +19,14 @@ public struct ClaudeOptions: Sendable, Equatable {
 
     /// `rejectedFeatures`: the parameters the API has already rejected for the model ("speed", "fallbacks").
     public init(model: String = ClaudeModels.defaultModelID, effort: EffortLevel? = .low, fastMode: Bool = false,
-                rejectedFeatures: Set<String> = [], maxOutputTokens: Int? = nil, prices: PriceList = .bundled,
-                timeout: TimeInterval = 10) {
+                promptCache: PromptCache = .oneHour, rejectedFeatures: Set<String> = [], maxOutputTokens: Int? = nil,
+                prices: PriceList = .bundled, timeout: TimeInterval = 10) {
         let entry = prices.entry(for: model)
         self.model = model
         self.effort = effort
         self.fastMode = fastMode && entry?.supportsFastMode == true && !rejectedFeatures.contains("speed")
         self.serverSideFallback = entry?.supportsServerSideFallback == true && !rejectedFeatures.contains("fallbacks")
+        self.promptCache = promptCache
         self.maxOutputTokens = maxOutputTokens
         self.prices = prices
         self.timeout = timeout
@@ -77,7 +79,7 @@ public final class ClaudeCorrector: @unchecked Sendable {
         let body = MessagesRequest(
             model: options.model,
             maxTokens: maxTokens,
-            system: [.init(text: system, cacheControl: .init())],
+            system: [.init(text: system, cacheControl: options.promptCache.cacheControl)],
             messages: [.init(role: "user", content: user)],
             outputConfig: .init(effort: options.effort?.rawValue, format: .init(schema: CorrectionPrompt.outputSchema)),
             fallbacks: fallbacks,

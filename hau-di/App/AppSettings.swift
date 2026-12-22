@@ -26,6 +26,7 @@ final class AppSettings: ObservableObject {
         static let correctionLevel = "correctionLevel"
         static let effort = "effort"
         static let fastMode = "fastMode"
+        static let promptCache = "promptCache"
         static let longDictationThreshold = "longDictationThreshold"
         static let shortCorrectionTimeout = "correctionTimeoutShort"
         static let longCorrectionTimeout = "correctionTimeoutLong"
@@ -89,6 +90,7 @@ final class AppSettings: ObservableObject {
     /// The desired effort; if the model doesn't have that level, the nearest lower one is sent (ModelCatalog.effort).
     @Published var effort: EffortLevel { didSet { defaults.set(effort.rawValue, forKey: Key.effort) } }
     @Published var fastMode: Bool { didSet { defaults.set(fastMode, forKey: Key.fastMode) } }
+    @Published var promptCache: PromptCache { didSet { defaults.set(promptCache.rawValue, forKey: Key.promptCache) } }
     /// Dictations up to this many seconds of audio are short; beyond that, long.
     @Published var longDictationThreshold: Double { didSet { defaults.set(longDictationThreshold, forKey: Key.longDictationThreshold) } }
     /// How long we wait for the Claude correction on a short and on a long dictation, respectively.
@@ -173,6 +175,7 @@ final class AppSettings: ObservableObject {
         // Whatever the user has already chosen stays untouched.
         effort = EffortLevel(rawValue: defaults.string(forKey: Key.effort) ?? "") ?? .medium
         fastMode = bool(Key.fastMode, false)
+        promptCache = PromptCache(rawValue: defaults.string(forKey: Key.promptCache) ?? "") ?? .oneHour
         let timeouts = CorrectionTimeouts.defaults
         longDictationThreshold = seconds(Key.longDictationThreshold, timeouts.longDictationThreshold)
         shortCorrectionTimeout = seconds(Key.shortCorrectionTimeout, timeouts.short)
@@ -226,8 +229,9 @@ final class AppSettings: ObservableObject {
         let id = models.resolvedID(for: claudeModel)
         let info = models.info(for: id)
         return ClaudeOptions(model: id, effort: ModelCatalog.effort(effort, for: info), fastMode: fastMode,
-                             rejectedFeatures: models.rejectedFeatures(for: id), maxOutputTokens: info?.maxOutputTokens,
-                             prices: models.prices, timeout: correctionTimeouts.timeout(forAudio: audioDuration))
+                             promptCache: promptCache, rejectedFeatures: models.rejectedFeatures(for: id),
+                             maxOutputTokens: info?.maxOutputTokens, prices: models.prices,
+                             timeout: correctionTimeouts.timeout(forAudio: audioDuration))
     }
 
     var currentEngineTitle: String {

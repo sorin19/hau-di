@@ -313,6 +313,33 @@ public enum EffortLevel: String, Codable, CaseIterable, Identifiable, Sendable {
     public var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
+/// How long Anthropic keeps the system prompt (the instructions and the dictionary) after each dictation, so that the
+/// next one reads it from the cache instead of paying for it in full. The API has no other lifetimes.
+public enum PromptCache: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case fiveMinutes
+    case oneHour
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .fiveMinutes: return "5 minutes"
+        case .oneHour: return "1 hour"
+        }
+    }
+
+    /// The mark on the system prompt in the request; nil = no caching.
+    var cacheControl: MessagesRequest.CacheControl? {
+        switch self {
+        case .off: return nil
+        case .fiveMinutes: return .init()
+        case .oneHour: return .init(ttl: "1h")
+        }
+    }
+}
+
 /// Spoken phrase -> inserted text (e.g. "my signature" -> "Best, Ana").
 public struct Snippet: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID

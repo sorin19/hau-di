@@ -7,6 +7,9 @@ public struct ModelPricing: Sendable, Equatable {
     public var cacheRead: Double
     public var output: Double
 
+    /// The 1-hour cache write: 2 x input on every model.
+    public var cacheWrite1h: Double { input * 2 }
+
     public init(input: Double, cacheWrite5m: Double, cacheRead: Double, output: Double) {
         self.input = input
         self.cacheWrite5m = cacheWrite5m
@@ -217,8 +220,9 @@ public struct CorrectionUsage: Codable, Hashable, Sendable {
     /// nil if the model has no price in the list.
     public var costUSD: Double?
 
+    /// `cacheWrite1hTokens`: how many of cacheWriteTokens were written for an hour, which costs more than 5 minutes.
     public init(model: String, inputTokens: Int, outputTokens: Int, cacheReadTokens: Int, cacheWriteTokens: Int,
-                fastMode: Bool, prices: PriceList = .bundled) {
+                cacheWrite1hTokens: Int = 0, fastMode: Bool, prices: PriceList = .bundled) {
         self.model = model
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
@@ -226,8 +230,8 @@ public struct CorrectionUsage: Codable, Hashable, Sendable {
         self.cacheWriteTokens = cacheWriteTokens
         self.fastMode = fastMode
         self.costUSD = Self.cost(model: model, inputTokens: inputTokens, outputTokens: outputTokens,
-                                 cacheReadTokens: cacheReadTokens, cacheWriteTokens: cacheWriteTokens, fastMode: fastMode,
-                                 prices: prices)
+                                 cacheReadTokens: cacheReadTokens, cacheWriteTokens: cacheWriteTokens,
+                                 cacheWrite1hTokens: cacheWrite1hTokens, fastMode: fastMode, prices: prices)
     }
 
     public var promptTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }
@@ -242,11 +246,13 @@ public struct CorrectionUsage: Codable, Hashable, Sendable {
     }
 
     public static func cost(model: String, inputTokens: Int, outputTokens: Int, cacheReadTokens: Int,
-                            cacheWriteTokens: Int, fastMode: Bool, prices: PriceList = .bundled) -> Double? {
+                            cacheWriteTokens: Int, cacheWrite1hTokens: Int = 0, fastMode: Bool,
+                            prices: PriceList = .bundled) -> Double? {
         let prompt = inputTokens + cacheReadTokens + cacheWriteTokens
         guard let price = prices.pricing(for: model, promptTokens: prompt, fast: fastMode) else { return nil }
         let total = Double(inputTokens) * price.input
-            + Double(cacheWriteTokens) * price.cacheWrite5m
+            + Double(cacheWriteTokens - cacheWrite1hTokens) * price.cacheWrite5m
+            + Double(cacheWrite1hTokens) * price.cacheWrite1h
             + Double(cacheReadTokens) * price.cacheRead
             + Double(outputTokens) * price.output
         return total / 1_000_000
@@ -263,6 +269,7 @@ public struct CorrectionUsage: Codable, Hashable, Sendable {
             outputTokens: usage.outputTokens ?? 0,
             cacheReadTokens: usage.cacheReadInputTokens ?? 0,
             cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
+            cacheWrite1hTokens: usage.cacheCreation?.oneHourInputTokens ?? 0,
             fastMode: fast,
             prices: prices
         )

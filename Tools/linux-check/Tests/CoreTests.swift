@@ -394,10 +394,27 @@ final class CorrectionTests: XCTestCase {
         XCTAssertTrue(json.contains("\"output_config\":{\"effort\":\"low\",\"format\":{\"schema\":"))
         XCTAssertTrue(json.contains("\"type\":\"json_schema\""))
         XCTAssertTrue(json.contains("\"additionalProperties\":false"))
-        XCTAssertTrue(json.contains("\"cache_control\":{\"type\":\"ephemeral\"}"))
         XCTAssertTrue(json.contains("\"fallbacks\":\"default\""))
         XCTAssertFalse(json.contains("temperature"))
         XCTAssertFalse(json.contains("thinking"))
+    }
+
+    func testPromptCacheLifetimes() throws {
+        func system(_ cache: PromptCache) throws -> String {
+            let (body, _) = ClaudeCorrector.buildRequest(transcript: "salut", context: nil, config: config,
+                                                         options: ClaudeOptions(promptCache: cache), useFastMode: false)
+            return try XCTUnwrap(String(data: try JSONEncoder().encode(body.system[0].cacheControl), encoding: .utf8))
+        }
+        XCTAssertEqual(try system(.off), "null")
+        XCTAssertEqual(try system(.fiveMinutes), #"{"type":"ephemeral"}"#)
+        XCTAssertTrue(try system(.oneHour).contains(#""ttl":"1h""#))
+        XCTAssertEqual(ClaudeOptions().promptCache, .oneHour)
+
+        // Without caching, the request doesn't mention it at all.
+        let (body, _) = ClaudeCorrector.buildRequest(transcript: "salut", context: nil, config: config,
+                                                     options: ClaudeOptions(promptCache: .off), useFastMode: false)
+        let json = try XCTUnwrap(String(data: try AnthropicClient.encode(body), encoding: .utf8))
+        XCTAssertFalse(json.contains("cache_control"))
     }
 
     func testBuildRequestHaiku() throws {
@@ -733,6 +750,24 @@ final class PricingTests: XCTestCase {
         XCTAssertEqual(sonnet.costUSD ?? 0, sonnetExpected, accuracy: 1e-12)
         XCTAssertNil(CorrectionUsage(model: "claude-necunoscut", inputTokens: 1, outputTokens: 1, cacheReadTokens: 0,
                                      cacheWriteTokens: 0, fastMode: false).costUSD)
+    }
+
+    func testOneHourCacheWritesCostMore() throws {
+        // 1,000 tokens written on Opus 5.5: $5 per million for 5 minutes, $8 for an hour, double in fast mode.
+        func usage(_ breakdown: String, speed: String = "standard") throws -> CorrectionUsage {
+            let json = #"{"model":"claude-opus-5-5","content":[],"stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"speed":"\#(speed)"\#(breakdown)}}"#
+            let response = try JSONDecoder().decode(MessagesResponse.self, from: Data(json.utf8))
+            return try XCTUnwrap(CorrectionUsage.from(response: response, requestedModel: "x", fastRequested: false))
+        }
+        let hour = #","cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000}"#
+        XCTAssertEqual(try usage(hour).costUSD ?? 0, 0.008, accuracy: 1e-12)
+        XCTAssertEqual(try usage(hour, speed: "fast").costUSD ?? 0, 0.016, accuracy: 1e-12)
+        XCTAssertEqual(try usage(hour).cacheWriteTokens, 1000)
+        XCTAssertEqual(try usage(#","cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":0}"#).costUSD ?? 0,
+                       0.005, accuracy: 1e-12)
+        XCTAssertEqual(try usage("").costUSD ?? 0, 0.005, accuracy: 1e-12)
+        // A long prompt on Haiku 5.5 has its own input price, and so its own price for an hour.
+        XCTAssertEqual(PriceList.bundled.pricing(for: "claude-haiku-5-5", promptTokens: 100_001)?.cacheWrite1h, 1)
     }
 
     func testModelMatching() {

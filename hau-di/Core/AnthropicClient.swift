@@ -92,7 +92,12 @@ public struct MessagesRequest: Encodable, Sendable {
 
     public struct CacheControl: Encodable, Sendable {
         public var type: String = "ephemeral"
-        public init() {}
+        /// "1h"; nil = the API's default lifetime, 5 minutes.
+        public var ttl: String?
+
+        public init(ttl: String? = nil) {
+            self.ttl = ttl
+        }
     }
 
     public struct Message: Encodable, Sendable {
@@ -163,10 +168,20 @@ public struct MessagesResponse: Decodable, Sendable {
     }
 
     public struct Usage: Decodable, Sendable {
+        public struct CacheCreation: Decodable, Sendable {
+            public var oneHourInputTokens: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case oneHourInputTokens = "ephemeral_1h_input_tokens"
+            }
+        }
+
         public var inputTokens: Int?
         public var outputTokens: Int?
         public var cacheReadInputTokens: Int?
         public var cacheCreationInputTokens: Int?
+        /// How many of cacheCreationInputTokens were written for an hour; the others, for 5 minutes.
+        public var cacheCreation: CacheCreation?
         public var speed: String?
 
         enum CodingKeys: String, CodingKey {
@@ -174,6 +189,7 @@ public struct MessagesResponse: Decodable, Sendable {
             case outputTokens = "output_tokens"
             case cacheReadInputTokens = "cache_read_input_tokens"
             case cacheCreationInputTokens = "cache_creation_input_tokens"
+            case cacheCreation = "cache_creation"
             case speed
         }
     }

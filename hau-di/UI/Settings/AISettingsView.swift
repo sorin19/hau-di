@@ -106,6 +106,17 @@ struct AISettingsView: View {
                 if models.mayUseFastMode(currentModelID) {
                     Toggle("Fast mode (up to ~2.5x faster, double price)", isOn: $settings.fastMode)
                 }
+
+                Picker("Prompt cache", selection: $settings.promptCache) {
+                    ForEach(PromptCache.allCases) { lifetime in
+                        Text(lifetime.title).tag(lifetime)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("Every dictation sends the same instructions and your dictionary. Read from the cache, they cost a tenth of the price or less; storing them costs 1.25x for 5 minutes or 2x for an hour, counted from the last dictation. An hour pays off if you often pause for 5 to 60 minutes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Monthly budget") {
